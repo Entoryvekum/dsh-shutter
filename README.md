@@ -186,3 +186,9 @@ npm run check:dsh-installation -- --mode host --pack-cli /absolute/path/to/npm11
 
 - [文档导航](docs/README.md) · [测试规范](docs/current/testing.md) · [贡献约束](AGENTS.md)
 - [计量与检索程序](native/context-meter/README.md) · [DeepSeek 编码实现及来源](native/recipe-encoding/README.md) · [第三方声明](NOTICE-RECIPE.txt)
+
+## 许可证
+
+Shutter 的原创代码和文档采用 [Apache License 2.0](LICENSE)。
+
+随项目分发的 DeepSeek [编码实现](native/recipe-encoding/LICENSE) 和 [分词器](native/context-meter/data/LICENSE) 沿用各自的 MIT 许可。来源与修改说明见[第三方声明](NOTICE-RECIPE.txt)。

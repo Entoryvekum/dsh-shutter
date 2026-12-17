@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runLoggedConstructionChild } from '../tests/storage/fixtures/construction-logged-child.mjs'
-import { nativeExecutableFiles, readReleaseInputs } from '../tests/fixtures/dsh-release-inputs.mjs'
+import {
+  assertReleaseFiles,
+  nativeExecutableFiles,
+  readReleaseInputs,
+} from '../tests/fixtures/dsh-release-inputs.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -82,6 +86,7 @@ try {
       ),
     )
     assert.equal(packed.length, 1)
+    assertReleaseFiles(packed[0].files)
     assert.deepEqual(await readReleaseInputs(root), inputs, 'Build inputs changed while packing')
     const artifact = join(logRoot, packed[0].filename),
       bytes = await readFile(artifact)
@@ -99,12 +104,6 @@ try {
     await writeFile(artifact + '.json', JSON.stringify(artifactMetadata, null, 2))
     await cp(join(root, 'package.json'), join(logRoot, 'source-package.json'))
     await cp(join(root, 'package-lock.json'), join(logRoot, 'source-lock.json'))
-    for (const path of nativeExecutableFiles)
-      assert.equal(
-        packed[0].files.some((file) => file.path === path),
-        true,
-        'Package lost current-platform native executable: ' + path,
-      )
     for (const retired of ['original-history-position', 'token-count'])
       for (const extension of ['js', 'd.ts']) {
         assert.equal(

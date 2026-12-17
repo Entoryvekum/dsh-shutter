@@ -2,6 +2,7 @@
   "name": "dsh-shutter",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Branch-based context lifecycle management for DeepSeek Harness",
   "icon": "./icon.svg",
   "type": "module",
@@ -23,6 +24,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "LICENSE",
     "dist",
     "icon.svg",
     "cordis.patch.yml",
@@ -31,6 +33,7 @@
     "native/context-meter/target/release/shutter-search",
     "native/context-meter/target/release/shutter-search.exe",
     "native/context-meter/data/deepseek-v41-tokenizer.json",
+    "native/context-meter/data/LICENSE",
     "native/context-meter/Cargo.toml",
     "native/context-meter/Cargo.lock",
     "native/recipe-encoding",
@@ -46,7 +49,7 @@
     "check:rust": "node scripts/test-rust.mjs --check",
     "check:docs": "node scripts/check-doc-health.mjs",
     "check:release": "node scripts/check-public-release.mjs",
-    "test": "npm run build && npm run check:quality && npm run test:rust && node --test tests/browser/harness.test.mjs && vitest run",
+    "test": "npm run build && npm run check:quality && npm run test:rust && node --test tests/release-files.test.mjs tests/browser/harness.test.mjs && vitest run",
     "test:browser": "npm run build && node --test tests/browser/harness.test.mjs tests/browser/diagnostics.test.mjs tests/browser/web.test.mjs",
     "check:full": "npm run check && node --test tests/browser/diagnostics.test.mjs tests/browser/web.test.mjs",
     "test:flows": "npm run build && vitest run --mode flows",

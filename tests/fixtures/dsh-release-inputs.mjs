@@ -13,6 +13,20 @@ export const nativeExecutableFiles = Object.freeze(
   ),
 )
 
+const licenseFiles = [
+  'LICENSE',
+  'NOTICE-RECIPE.txt',
+  'native/context-meter/data/LICENSE',
+  'native/recipe-encoding/LICENSE',
+]
+
+/** Check npm's file list at pack time and before reusing a saved artifact. */
+export function assertReleaseFiles(files) {
+  const paths = new Set(files.map((file) => file.path))
+  for (const path of [...nativeExecutableFiles, ...licenseFiles])
+    assert.ok(paths.has(path), 'Package lost required release file: ' + path)
+}
+
 /** Formal artifact provenance only. These completed reads allocate no production
  * resource or business fact; the caller keeps the build checkout fixed throughout. */
 export async function readReleaseInputs(root) {
@@ -41,7 +55,7 @@ export async function readReleaseInputs(root) {
     'cordis.patch.yml',
     'README.md',
     'icon.svg',
-    'NOTICE-RECIPE.txt',
+    ...licenseFiles,
     'rust-toolchain.toml',
     'scripts/cargo.mjs',
     'scripts/test-rust.mjs',
@@ -60,7 +74,7 @@ export async function readReleaseInputs(root) {
 }
 
 /** Reuse is restricted to a formal package produced from this exact built checkout.
- * Comparing actual bytes rejects an old tar even when its version remains 0.0.0. */
+ * Comparing actual bytes rejects an old tar even when its version is unchanged. */
 export async function readReleaseArtifact(root, artifact) {
   const metadata = JSON.parse(await readFile(artifact + '.json', 'utf8'))
   assert.deepEqual(
@@ -81,11 +95,6 @@ export async function readReleaseArtifact(root, artifact) {
   )
   assert.equal(metadata.packed.integrity, metadata.integrity)
   assert.equal(Array.isArray(metadata.packed.files), true)
-  for (const path of nativeExecutableFiles)
-    assert.equal(
-      metadata.packed.files.some((file) => file.path === path),
-      true,
-      'Artifact lost current-platform native executable: ' + path,
-    )
+  assertReleaseFiles(metadata.packed.files)
   return metadata
 }

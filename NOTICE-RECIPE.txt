@@ -7,5 +7,12 @@ offset changes. Copyright (c) 2026 DeepSeek. Licensed under the MIT License;
 the complete original license is retained at native/recipe-encoding/LICENSE.
 
 native/recipe-encoding/UPSTREAM-SOURCES.json identifies the original file
-digests. The baseline and subsequent narrow modifications are separate Git
-commits. deepseek-recipe-core retains the same pinned upstream revision.
+digests. deepseek-recipe-core retains the same pinned upstream revision.
+
+DeepSeek V4.1 tokenizer
+
+native/context-meter/data/deepseek-v41-tokenizer.json is distributed from
+https://github.com/deepseek-ai/deepseek-recipe at revision
+8cadfede7063c896b944e7bae05daa3549ae97ea (static/tokenizers/v41/tokenizer.json).
+Copyright (c) 2023 DeepSeek. The original MIT license is retained at
+native/context-meter/data/LICENSE.
