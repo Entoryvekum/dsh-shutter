@@ -1,0 +1,2 @@
+# Deliberately malformed YAML: the CLI must report a configuration error.
+- insert: [

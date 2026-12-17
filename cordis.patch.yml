@@ -1,0 +1,16 @@
+# dsh-shutter bundle. The host supplies the declared DSH runtime services;
+# this layer adds Shutter without replacing the host's package graph.
+- insert:
+    - id: shutter
+      name: dsh-shutter
+      config:
+        rolloverPrices:
+          models:
+            deepseek-flash:
+              fixedCost: 0
+              tiers:
+                - tierOrdinal: 0
+                  lowerBoundTokens: 0
+                  hitPrice: 0.02
+                  missPrice: 1
+                  outputPrice: 4

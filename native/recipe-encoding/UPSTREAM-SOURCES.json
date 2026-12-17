@@ -1,0 +1,51 @@
+{
+  "repository": "https://github.com/deepseek-ai/deepseek-recipe",
+  "revision": "93b0fd229cc9ffa6b1a8c63d42b0bf741bbec170",
+  "crate": "deepseek-recipe-encoding",
+  "version": "0.2.0",
+  "upstreamWorkspaceManifestSha256": "790d9820e34cfb0555aba0d64e753591cffb786ee66c73b6c7d2925972ba0510",
+  "files": [
+    {
+      "upstreamPath": "deepseek-recipe-encoding/Cargo.toml",
+      "path": "Cargo.toml",
+      "upstreamSha256": "d55c358c393af48a386b681da8a152227c5e6e6562ae6d86466229a148996c47",
+      "baselineSha256": "e10a31bcee30082b68e8ef1f0bed805b6fba8930dcbc6436e26ed758e2c03ace"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/LICENSE",
+      "path": "LICENSE",
+      "upstreamSha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "baselineSha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/src/lib.rs",
+      "path": "src/lib.rs",
+      "upstreamSha256": "e59026e36cb8b729667ef167debc2d681b0a19e80b5e2227bdfc973f6cc1ad24",
+      "baselineSha256": "e59026e36cb8b729667ef167debc2d681b0a19e80b5e2227bdfc973f6cc1ad24"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/src/tokenizer.rs",
+      "path": "src/tokenizer.rs",
+      "upstreamSha256": "21fefc37c6689cac8357d030f1ccb2c84e37d293950797ec4a6a0bfc208b56de",
+      "baselineSha256": "21fefc37c6689cac8357d030f1ccb2c84e37d293950797ec4a6a0bfc208b56de"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/src/v4/dsv4.rs",
+      "path": "src/v4/dsv4.rs",
+      "upstreamSha256": "d1e210fb958c9d4c0c3ab18899d7aa2e76c8d8f93e66e4dd1f1fcead5790a7ad",
+      "baselineSha256": "d1e210fb958c9d4c0c3ab18899d7aa2e76c8d8f93e66e4dd1f1fcead5790a7ad"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/src/v4/dsv41.rs",
+      "path": "src/v4/dsv41.rs",
+      "upstreamSha256": "33f7b0e0c3dde66020a4746ffc6c35df8dd30933e653aaf9071c1beb21439a90",
+      "baselineSha256": "33f7b0e0c3dde66020a4746ffc6c35df8dd30933e653aaf9071c1beb21439a90"
+    },
+    {
+      "upstreamPath": "deepseek-recipe-encoding/src/v4/mod.rs",
+      "path": "src/v4/mod.rs",
+      "upstreamSha256": "b48c8b1b725eac84c8d9bf1aadb715c36922e027516974d5b33a315da9fcdd63",
+      "baselineSha256": "b48c8b1b725eac84c8d9bf1aadb715c36922e027516974d5b33a315da9fcdd63"
+    }
+  ]
+}

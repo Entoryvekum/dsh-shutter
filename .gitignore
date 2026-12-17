@@ -1,0 +1,17 @@
+/src/authored-prompts.ts
+/temp/
+/data/log/
+*:Zone.Identifier
+node_modules
+dist/
+coverage/
+.cache/
+.env
+.env.*
+!.env.example
+/.aws/
+/.codex/
+/.tools
+/native/context-meter/target
+/docs/archive/
+/docs/current/status.md

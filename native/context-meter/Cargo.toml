@@ -1,0 +1,20 @@
+[package]
+name = "shutter-context-meter"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+blake3 = "=1.8.2"
+deepseek-recipe-core = { git = "https://github.com/deepseek-ai/deepseek-recipe", rev = "93b0fd229cc9ffa6b1a8c63d42b0bf741bbec170" }
+deepseek-recipe-encoding = { path = "../recipe-encoding" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.145", features = ["preserve_order"] }
+tantivy = { version = "=0.26.2", default-features = false }
+tokenizers = "=0.23.2"
+
+[dev-dependencies]
+# Test-only independent oracle from the same original revision. Production
+# rendering has a single path dependency; this is never a runtime fallback.
+upstream-recipe-encoding = { package = "deepseek-recipe-encoding", git = "https://github.com/deepseek-ai/deepseek-recipe", rev = "93b0fd229cc9ffa6b1a8c63d42b0bf741bbec170" }

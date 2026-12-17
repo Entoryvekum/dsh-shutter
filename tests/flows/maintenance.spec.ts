@@ -1,0 +1,506 @@
+import type {} from '@deepseek-ai/dsh-ptc-runtime'
+import { LlmError, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { expect, it, vi } from 'vitest'
+import { waitForExecution } from '../../src/runtime/execution.js'
+import { maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
+import { duplicateCalls, modelText, summaryPart } from '../maintenance-adversary.js'
+
+it('keeps the summary model through a repair and uses the new selection on the next turn', async () => {
+  const f = await fixture()
+  const models: string[] = []
+  try {
+    await f.seed()
+    f.setHook(async (request, kind) => {
+      if (kind !== 'preparation') return
+      models.push(request.model)
+      if (models.length === 1) {
+        f.selectModel('cheap')
+        return modelText('invalid')
+      }
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('start the originally selected model')
+    await f.generate('use new model for the next turn')
+    expect(models).toEqual(['fixed', 'fixed'])
+    expect(f.adapter.requests.at(-1)?.model).toBe('cheap')
+    const [task] = await f.summaries()
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'summary-task',
+      taskStartActivityId: task!.startActivityId,
+    })
+    expect(detail.calls.map((call) => call.route.model)).toEqual(models)
+    expect(detail.calls.map((call) => call.validations[0]?.targets[0]?.status)).toEqual([
+      'rejected',
+      'accepted',
+    ])
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('cancelling a foreground wait preserves an independent background summary', async () => {
+  const f = await fixture()
+  const done = Promise.withResolvers<boolean>()
+  const off = f.ctx.on('shutter/maintenance-settled', (op, complete) => {
+    if (op.session === f.agent.session && op.reference.kind === 'summary') done.resolve(complete)
+  })
+  try {
+    await f.seed()
+    f.setHook(async (_request, kind) => {
+      if (kind === 'preparation') f.agent.cancel({ kind: 'user' })
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('cancel foreground while waiting')
+    expect(await done.promise).toBe(true)
+    expect((await f.blocks())[0]?.summary).toBeTruthy()
+    expect(f.replacements()).toHaveLength(0)
+    f.setHook(undefined)
+    await f.generate('resume after background completion')
+    expect(await f.summaries()).toHaveLength(1)
+    expect((await f.blocks())[0]?.representation).toBe('reduced')
+  } finally {
+    off()
+    await f.dispose()
+  }
+})
+
+it('revokes a registered manual compression when an independent background summary enters silence', async () => {
+  // The fixed cost keeps automatic decisions ineligible. A decision after
+  // recovery would therefore reveal an old click leaking into a new request.
+  const f = await fixture({ seedRepetitions: 11000, fixedCost: 1_000_000 })
+  const entered = Promise.withResolvers<void>()
+  const fail = Promise.withResolvers<void>()
+  const muted = Promise.withResolvers<number>()
+  const stop = f.ctx.on('shutter/runtime-read-change', (notice) => {
+    if (
+      notice.kind === 'committed' &&
+      notice.sessionId === f.agent.id &&
+      notice.change.kind === 'maintenance-instruction'
+    )
+      muted.resolve(notice.change.activityId)
+  })
+  const silence = f.ctx.on('shutter/maintenance-error', async () => 'silence' as const)
+  try {
+    f.setHook(async (_request, kind) => {
+      if (kind !== 'preparation') return
+      entered.resolve()
+      await fail.promise
+      throw new LlmError('background unavailable', 'AUTH')
+    })
+    await f.seed()
+    await waitForExecution(entered.promise, AbortSignal.timeout(10000))
+    f.ctx.shutter.requestRollover(f.agent.session)
+    fail.resolve()
+    const activityId = await waitForExecution(muted.promise, AbortSignal.timeout(10000))
+    expect((await f.overview()).maintenance).toMatchObject({
+      mode: 'silenced',
+      instruction: { kind: 'silence', activityId },
+    })
+    f.setHook(undefined)
+    const offset = f.trace.length
+    const [result] = await Promise.all([
+      f.ctx.shutter.retryMaintenance(f.agent.id),
+      f.generate('recover before spending any pending click'),
+    ])
+    expect(result).toEqual({ status: 'resumed' })
+    await f.generate('normal continuation after resume')
+    await f.settleForeground(f.agent)
+    expect(f.trace.slice(offset)).toEqual(['preparation', 'foreground', 'foreground'])
+    expect(await f.decisions()).toHaveLength(0)
+    expect(f.replacements()).toHaveLength(0)
+    for (const request of f.adapter.requests.slice(-2))
+      expect(JSON.stringify(request.messages)).toContain('UNIQUE RAW BLOCK 1')
+
+    // Prove the same block would be compressed by a fresh click.
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('a new manual request')
+    await f.settleForeground(f.agent)
+    expect(f.trace.slice(offset + 3)).toEqual(['decision', 'foreground'])
+    expect(f.replacements()).toHaveLength(1)
+    expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).not.toContain('UNIQUE RAW BLOCK 1')
+  } finally {
+    fail.resolve()
+    silence()
+    stop()
+    await f.dispose()
+  }
+}, 60000)
+
+it('user cancellation during a decision retains usage without a model failure', async () => {
+  const f = await fixture()
+  const failures: string[] = []
+  const stop = f.ctx.on('shutter/maintenance-error', async () => {
+    failures.push('prompt')
+    return 'silence' as const
+  })
+  try {
+    await f.seed()
+    let aborted = false
+    f.setHook(async (request, kind) => {
+      if (kind !== 'decision') return
+      return (async function* (): AsyncGenerator<StreamChunk> {
+        yield {
+          type: 'usage',
+          usage: { inputTokens: 23, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        }
+        f.agent.cancel({ kind: 'user' })
+        aborted = request.signal!.aborted
+        yield {
+          type: 'finish',
+          reason: {
+            kind: 'aborted',
+            failure: { code: 'aborted', message: 'user stopped generation' },
+          },
+        }
+      })()
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('stop while maintenance is running')
+    f.setHook(undefined)
+    expect(aborted).toBe(true)
+    const [task] = await f.decisions()
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'decision-task',
+      taskStartActivityId: task!.startActivityId,
+    })
+    const call = detail.calls.at(-1)!
+    expect.soft(call.end?.kind).toBe('cancelled')
+    expect.soft(call.validations).toEqual([])
+    expect.soft(call.provider?.quantities).toMatchObject({ uncachedInput: 23, output: 2 })
+    expect.soft(failures).toEqual([])
+    expect(f.replacements()).toHaveLength(0)
+    expect.soft((await f.overview()).maintenance.mode).toBe('normal')
+    await f.generate('keep working after cancellation')
+    await f.settleForeground(f.agent)
+    expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain(
+      'keep working after cancellation',
+    )
+    expect((await f.blocks())[0]?.representation).toBe('reduced')
+  } finally {
+    stop()
+    await f.dispose()
+  }
+})
+
+it('uses JSON under the official PTC executor and never runs a proposed program', async () => {
+  const f = await fixture({ ptc: true })
+  try {
+    const run = vi.spyOn(f.ctx.ptcRuntime, 'run')
+    await f.seed()
+    const requests: GenerateOptions[] = []
+    f.setHook(async (request, kind) => {
+      if (kind !== 'decision') return
+      requests.push(request)
+      if (requests.length !== 1) return
+      return (async function* (): AsyncGenerator<StreamChunk> {
+        yield {
+          type: 'block-end',
+          index: 0,
+          block: {
+            type: 'tool-call',
+            id: ToolCallId('ptc-run-code-proposal'),
+            name: 'run_code',
+            arguments: JSON.stringify({
+              description: 'Submit a Shutter decision',
+              code: 'return await tools.shutter_decide_block({ id: 1 })',
+            }),
+          },
+        }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      })()
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('use the normal JSON decision response')
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(request.tools?.map((tool) => tool.name)).toEqual(['run_code'])
+      expect(request.tools).toEqual(f.adapter.requests[0]!.tools)
+      expect(JSON.stringify(request.messages)).toContain('Return one valid JSON object')
+    }
+    expect(JSON.stringify(requests[1]!.messages)).toContain('No tools were executed')
+    expect(JSON.stringify(requests[1]!.messages)).not.toContain('ptc-run-code-proposal')
+    expect(run).not.toHaveBeenCalled()
+    run.mockRestore()
+    expect((await f.blocks())[0]!.representation).toBe('reduced')
+    const task = (await f.decisions()).at(-1)!
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'decision-task',
+      taskStartActivityId: task.startActivityId,
+    })
+    expect(detail.calls).toHaveLength(2)
+    expect(detail.calls[0]!.response!.retainedToolCalls).toMatchObject([{ name: 'run_code' }])
+    expect(detail.decision!.choices).toHaveLength(1)
+  } finally {
+    await f.dispose()
+  }
+})
+
+it.each([
+  'invalid JSON',
+  'empty paragraph',
+  'duplicate tool calls',
+  'truncated empty shell',
+  'repeated truncation',
+])('a malformed summary cannot disable the conversation: %s', async (scenario) => {
+  const f = await fixture()
+  const stop = f.ctx.on('shutter/maintenance-error', async () => 'silence' as const)
+  try {
+    await f.seed()
+    let attempts = 0
+    f.setHook(async (request, kind) => {
+      if (kind !== 'preparation') return
+      attempts++
+      // The default adapter will finish successfully if an extra repair is issued.
+      // That keeps a regression finite and makes the extra request visible below.
+      if (attempts > (scenario === 'repeated truncation' ? 2 : 1)) return
+      if (scenario === 'duplicate tool calls') return duplicateCalls()
+      if (scenario === 'invalid JSON') return modelText('invalid')
+      if (scenario === 'empty paragraph') return summaryPart(request, 'empty paragraph')
+      return summaryPart(request, scenario === 'repeated truncation' ? 'inventory' : 'shell')
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('a bad summary is a task problem')
+    f.setHook(undefined)
+    await f.generate('continue chatting after a malformed response')
+    expect(f.ctx.shutterUI.snapshot().footers.filter((v) => v.state === 'disabled')).toEqual([])
+    expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain(
+      'continue chatting after a malformed response',
+    )
+    const [task] = await f.summaries()
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'summary-task',
+      taskStartActivityId: task!.startActivityId,
+    })
+    expect(detail.calls).toHaveLength(attempts)
+    if (scenario === 'repeated truncation') {
+      expect(attempts).toBe(2)
+      expect(detail.calls.map((call) => call.validations[0]?.targets[0]?.status)).toEqual([
+        'partial',
+        'rejected',
+      ])
+      expect(task!.endActivityId).toBeNull()
+      expect((await f.overview()).maintenance.mode).toBe('silenced')
+      return
+    }
+    // A shell with no fragments or new field values cannot advance a continuation.
+    expect(
+      detail.calls.flatMap((call) =>
+        call.validations.flatMap((v) => v.targets.map((t) => t.status)),
+      ),
+    ).not.toContain('partial')
+    if (scenario === 'empty paragraph') {
+      // The inventory is complete. Invalid grouping cannot discard text or cost a repair.
+      expect(attempts).toBe(1)
+      expect(detail.calls[0]!.validations[0]?.targets[0]?.status).toBe('accepted')
+      expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain('draft')
+      expect(task!.endActivityId).not.toBeNull()
+      return
+    }
+    expect(detail.calls[0]!.validations[0]?.targets[0]?.status).toBe('rejected')
+    if (scenario === 'truncated empty shell' || scenario === 'duplicate tool calls') {
+      expect(attempts).toBe(1)
+      expect(task!.endActivityId).toBeNull()
+      expect((await f.overview()).maintenance.mode).toBe('silenced')
+    } else {
+      expect(attempts).toBe(2)
+      expect((await f.blocks())[0]?.summary?.completionActivityId).toEqual(task!.endActivityId)
+      expect(task!.endActivityId).not.toBeNull()
+    }
+  } finally {
+    stop()
+    await f.dispose()
+  }
+})
+
+it('retains new material across two truncations and repairs one empty decision without replaying the summary', async () => {
+  const f = await fixture()
+  const summaries: GenerateOptions[] = []
+  const decisions: GenerateOptions[] = []
+  const stop = f.ctx.on('shutter/maintenance-error', async () => 'silence' as const)
+  try {
+    await f.seed()
+    const parts = ['inventory', 'minimal', 'rating'] as const
+    f.setHook(async (request, kind) => {
+      if (kind === 'preparation') {
+        const part = parts[summaries.length]
+        summaries.push(request)
+        if (part) return summaryPart(request, part, 'Unique phrase from the first partial reply.')
+      }
+      if (kind === 'decision') {
+        decisions.push(request)
+        if (decisions.length === 1) return modelText('{}')
+      }
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('Allow distinct stages of a single model answer.')
+    await f.settleForeground(f.agent)
+    expect(summaries).toHaveLength(3)
+    expect(decisions).toHaveLength(2)
+    for (const response of summaries.slice(1)) {
+      const feedback = JSON.stringify(response.messages.at(-1))
+      expect(feedback).toContain('1.1')
+      expect(feedback).not.toContain('Unique phrase from the first partial reply.')
+    }
+    const [task] = await f.summaries()
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'summary-task',
+      taskStartActivityId: task!.startActivityId,
+    })
+    expect(detail.calls.map((call) => call.validations[0]?.targets[0]?.status)).toEqual([
+      'partial',
+      'partial',
+      'accepted',
+    ])
+    expect(task!.endActivityId).not.toBeNull()
+    expect(await f.decisions()).toHaveLength(1)
+    expect(f.replacements()).toHaveLength(1)
+    const marker = f.trace.length
+    await f.generate('Follow up without another repair.')
+    await f.settleForeground(f.agent)
+    expect(f.trace.slice(marker)).toEqual(['foreground'])
+    expect((await f.overview()).maintenance.mode).toBe('normal')
+    for (const sent of f.adapter.requests.slice(-2)) {
+      const body = JSON.stringify(sent.messages)
+      expect(body).toContain('Unique phrase from the first partial reply.')
+      expect(body).not.toContain('UNIQUE RAW BLOCK 1')
+    }
+  } finally {
+    stop()
+    await f.dispose()
+  }
+})
+
+it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
+  'fails the incomplete task after eight replies and continues the conversation: %s',
+  async (scenario) => {
+    const f = await fixture()
+    const decision = scenario === 'empty decision'
+    const attempts: GenerateOptions[] = []
+    const failures: unknown[] = []
+    const stop = f.ctx.on('shutter/maintenance-error', async ({ reference, cause }) => {
+      failures.push({ reference, cause })
+      return 'silence' as const
+    })
+    try {
+      await f.seed()
+      f.setHook(async (request, kind) => {
+        if (kind !== (decision ? 'decision' : 'preparation')) return
+        attempts.push(request)
+        // A ninth call succeeds, making a missing limit fail the test without hanging.
+        if (attempts.length > 8) return
+        return scenario === 'alternating truncation'
+          ? summaryPart(request, 'inventory', attempts.length % 2 ? 'A' : 'B')
+          : modelText('{}')
+      })
+      f.ctx.shutter.requestRollover(f.agent.session)
+      await f.generate('wait for the final attempt')
+      await f.settleForeground(f.agent)
+      expect(attempts).toHaveLength(8)
+      const [task] = decision ? await f.decisions() : await f.summaries()
+      expect(failures).toMatchObject([
+        {
+          reference: {
+            kind: decision ? 'decision' : 'summary',
+            taskStartActivityId: task!.startActivityId,
+          },
+          cause: { message: expect.stringContaining('8 轮') },
+        },
+      ])
+      expect(task!.endActivityId).toBeNull()
+      const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+        kind: decision ? 'decision-task' : 'summary-task',
+        taskStartActivityId: task!.startActivityId,
+      })
+      expect(detail.calls).toHaveLength(8)
+      expect((await f.overview()).maintenance.mode).toBe('silenced')
+      expect(Boolean((await f.blocks())[0]!.summary)).toBe(decision)
+      const before = f.trace.length
+      await f.generate('keep chatting without new maintenance')
+      await f.settleForeground(f.agent)
+      expect(f.trace.slice(before)).toEqual(['foreground'])
+      expect(f.replacements()).toHaveLength(0)
+    } finally {
+      stop()
+      await f.dispose()
+    }
+  },
+)
+
+it('restarts a failed summary from its original source and accepts round eight of each new task', async () => {
+  const f = await fixture()
+  const summaries: GenerateOptions[] = []
+  let decisions = 0
+  const failures: number[] = []
+  const stop = f.ctx.on('shutter/maintenance-error', async () => {
+    failures.push(summaries.length)
+    return failures.length === 1 ? ('retry' as const) : ('silence' as const)
+  })
+  try {
+    await f.seed()
+    f.setHook(async (request, kind) => {
+      if (kind === 'preparation') {
+        summaries.push(request)
+        if (summaries.length <= 8) return modelText('invalid first attempt')
+        if (summaries.length < 16) return modelText('{}')
+      }
+      if (kind === 'decision' && ++decisions < 8) return modelText('{}')
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('restart after eight invalid summary replies')
+    await f.settleForeground(f.agent)
+    expect(failures).toEqual([8])
+    expect(summaries).toHaveLength(16)
+    expect(summaries[8]!.messages).toEqual(summaries[0]!.messages)
+    expect(decisions).toBe(8)
+    const tasks = await f.summaries()
+    expect(tasks).toHaveLength(2)
+    expect(tasks[0]!.endActivityId).toBeNull()
+    expect(tasks[1]!.endActivityId).not.toBeNull()
+    expect(f.replacements()).toHaveLength(1)
+    const before = f.trace.length
+    await f.generate('after successful eighth replies')
+    await f.settleForeground(f.agent)
+    expect(f.trace.slice(before)).toEqual(['foreground'])
+  } finally {
+    stop()
+    await f.dispose()
+  }
+})
+
+it('starts a fresh provider retry budget on each supplement without spending content rounds', async () => {
+  const f = await fixture()
+  const stop = f.ctx.on('shutter/maintenance-error', async () => 'silence' as const)
+  try {
+    await f.seed()
+    let sends = 0
+    f.setHook(async (_request, kind) => {
+      if (kind !== 'preparation') return
+      sends++
+      if (sends < 16 && sends % 2) {
+        throw new LlmError('intermittent transport', 'TRANSPORT', { providerRetryAfterMs: 1 })
+      }
+      if (sends < 16) return modelText('{}')
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('a transport error before every usable response')
+    await f.settleForeground(f.agent)
+    expect(sends).toBe(16)
+    const [task] = await f.summaries()
+    expect(task!.endActivityId).not.toBeNull()
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'summary-task',
+      taskStartActivityId: task!.startActivityId,
+    })
+    expect(detail.calls.map((call) => call.end!.kind)).toEqual(
+      Array(8).fill(['error', 'complete']).flat(),
+    )
+    expect(f.replacements()).toHaveLength(1)
+    const before = f.trace.length
+    await f.generate('after intermittent errors')
+    await f.settleForeground(f.agent)
+    expect(f.trace.slice(before)).toEqual(['foreground'])
+  } finally {
+    stop()
+    await f.dispose()
+  }
+})

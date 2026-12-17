@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": [
+      "ES2024"
+    ],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": [
+    "src/ui/client.ts",
+    "src/ui/price-warning.ts",
+    "src/ui/view.ts",
+    "tests/ui-client.spec.ts",
+    "tests/ui-admission.spec.ts",
+    "src/ui/rows.ts",
+    "src/ui/footer.ts",
+    "src/ui/admission-toggle.ts",
+    "src/ui/icon.ts",
+    "src/ui/loaded-range.ts",
+    "src/ui/projection.ts",
+    "src/ui/session-read.ts",
+    "src/ui/task-row.ts",
+    "tests/ui-session-read.spec.ts",
+    "tests/flows/browser-reader.ts",
+    "tests/ui-task-row.spec.ts",
+    "tests/ui-loaded-range.spec.ts",
+    "tests/ui-client-event-fixture.ts"
+  ]
+}

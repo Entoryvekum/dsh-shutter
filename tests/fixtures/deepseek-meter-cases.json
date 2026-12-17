@@ -1,0 +1,201 @@
+{
+  "recipe_revision": "93b0fd229cc9ffa6b1a8c63d42b0bf741bbec170",
+  "tokenizer_sha256": "81f64d1248a68ce3663e07ab3ee48b851e5df0e32d27cb98e4c9a268151e8d99",
+  "cases": [
+    {
+      "name": "plain English",
+      "input": {
+        "input": "Hello"
+      },
+      "tokens": 31,
+      "token_ids_sha256": "1149b28fec63e9e3eb06109309e75d46b106598f26b5f52b447640fc4604b05d"
+    },
+    {
+      "name": "Chinese and emoji",
+      "input": {
+        "input": "你好，世界！👩🏽‍💻\n第二行"
+      },
+      "tokens": 44,
+      "token_ids_sha256": "94b8c97579d1f5b0d079b9739b70586d54ebfb2f74768676b35e4dd42a4f5a20"
+    },
+    {
+      "name": "non-thinking generation prefix",
+      "input": {
+        "input": "Hello",
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "tokens": 5,
+      "token_ids_sha256": "dd218a631e136f220538ef484720a79ef1b2abdd3441d2c67ae4e38bd0adbaa5"
+    },
+    {
+      "name": "instructions and code",
+      "input": {
+        "instructions": "Keep code intact.",
+        "input": [
+          {
+            "role": "user",
+            "content": "```rust\nfn main() { println!(\"hi\"); }\n```"
+          }
+        ]
+      },
+      "tokens": 47,
+      "token_ids_sha256": "651d4f83e0050a66639ad34b4547ec0292fa163793744a77c26f4a0cbd10e1f9"
+    },
+    {
+      "name": "tools and nested parameter schema",
+      "input": {
+        "input": "Read the file.",
+        "tools": [
+          {
+            "type": "function",
+            "name": "read",
+            "description": "Read a file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        ]
+      },
+      "tokens": 293,
+      "token_ids_sha256": "01bc4dc12ff2c331133239869d4e0e8171569b52920c22c57c8aa83ee754a4e1"
+    },
+    {
+      "name": "reasoning tool call and result",
+      "input": {
+        "input": [
+          {
+            "role": "user",
+            "content": "Read x"
+          },
+          {
+            "type": "reasoning",
+            "content": [
+              {
+                "type": "reasoning_text",
+                "text": "I should inspect x."
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "read",
+            "arguments": "{\"path\":\"x\",\"limit\":3}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": [
+              {
+                "type": "input_text",
+                "text": "line one"
+              },
+              {
+                "type": "input_text",
+                "text": "line two"
+              }
+            ]
+          }
+        ]
+      },
+      "tokens": 101,
+      "token_ids_sha256": "35cb91ce347be749ae3f68740d99fac3eca2b096dc0ca496538d9445de0df626"
+    },
+    {
+      "name": "mid-conversation system and developer",
+      "input": {
+        "input": [
+          {
+            "role": "system",
+            "content": "Be concise."
+          },
+          {
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "answer"
+              }
+            ]
+          },
+          {
+            "role": "developer",
+            "content": "Use the source."
+          },
+          {
+            "role": "system",
+            "content": "Preserve tags."
+          },
+          {
+            "role": "user",
+            "content": "second"
+          }
+        ]
+      },
+      "tokens": 50,
+      "token_ids_sha256": "4a5567e303828d721edba02abb4d47a91fcb1d008f24437ba90eb5ef28a2aff0"
+    },
+    {
+      "name": "required tool choice without thinking",
+      "input": {
+        "input": "Read x",
+        "tools": [
+          {
+            "type": "function",
+            "name": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "tool_choice": "required",
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "tokens": 248,
+      "token_ids_sha256": "fea3c4627d28e680e5ca2467d5e867721ae7b14aa08278e642abbccd316f5390"
+    },
+    {
+      "name": "JSON object output",
+      "input": {
+        "input": "Return a JSON object.",
+        "text": {
+          "format": {
+            "type": "json_object"
+          }
+        }
+      },
+      "tokens": 57,
+      "token_ids_sha256": "5d5d347c556a631b4562a830c9527d9778f7018ec775ef97486cda05782d7def"
+    },
+    {
+      "name": "max thinking effort",
+      "input": {
+        "input": "Think carefully.",
+        "reasoning": {
+          "effort": "max"
+        }
+      },
+      "tokens": 33,
+      "token_ids_sha256": "b35053f2ccaf22f1ff5de8bbdbc0b571ed5bc8ae85b20b7b47c4093b62d51a27"
+    }
+  ]
+}

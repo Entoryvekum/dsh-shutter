@@ -1,0 +1,11 @@
+DeepSeek recipe encoding source
+
+The native/recipe-encoding directory contains deepseek-recipe-encoding 0.2.0
+from https://github.com/deepseek-ai/deepseek-recipe at revision
+93b0fd229cc9ffa6b1a8c63d42b0bf741bbec170, with local provenance and tokenizer
+offset changes. Copyright (c) 2026 DeepSeek. Licensed under the MIT License;
+the complete original license is retained at native/recipe-encoding/LICENSE.
+
+native/recipe-encoding/UPSTREAM-SOURCES.json identifies the original file
+digests. The baseline and subsequent narrow modifications are separate Git
+commits. deepseek-recipe-core retains the same pinned upstream revision.

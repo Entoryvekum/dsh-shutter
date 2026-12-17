@@ -1,0 +1,30 @@
+# Keyless loading only: no model request or agent session is started.
+- id: llm-deepseek
+  disabled: true
+
+- id: agent-loop
+  inject: [shutter]
+
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, shutter, profileSmokeAdapter]
+
+- insert:
+    - id: profile-smoke-adapter
+      name: ./profile-smoke-adapter.mjs
+      config:
+        evidencePath: !!js dshHomePath('profile-smoke-adapter.json')
+
+    - id: shutter
+      name: dsh-shutter
+      config:
+        ui: false
+        rolloverPrices:
+          models:
+            fixed:
+              fixedCost: 3
+              tiers:
+                - tierOrdinal: 0
+                  lowerBoundTokens: 0
+                  hitPrice: 0.5
+                  missPrice: 1
+                  outputPrice: 2

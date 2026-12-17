@@ -1,0 +1,152 @@
+{
+  "name": "dsh-shutter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Branch-based context lifecycle management for DeepSeek Harness",
+  "icon": "./icon.svg",
+  "type": "module",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "packageManager": "npm@10.9.8",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/ui/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "icon.svg",
+    "cordis.patch.yml",
+    "native/context-meter/target/release/shutter-context-meter",
+    "native/context-meter/target/release/shutter-context-meter.exe",
+    "native/context-meter/target/release/shutter-search",
+    "native/context-meter/target/release/shutter-search.exe",
+    "native/context-meter/data/deepseek-v41-tokenizer.json",
+    "native/context-meter/Cargo.toml",
+    "native/context-meter/Cargo.lock",
+    "native/recipe-encoding",
+    "NOTICE-RECIPE.txt",
+    "README.md"
+  ],
+  "scripts": {
+    "clean": "node scripts/clean-dist.mjs",
+    "build": "npm run clean && npm run build:ts && npm run build:client && npm run build:rust",
+    "build:ts": "node scripts/generate-prompts.mjs && tsc -p tsconfig.build.json",
+    "build:rust": "node scripts/cargo.mjs build --release --locked --bins --manifest-path native/context-meter/Cargo.toml",
+    "typecheck": "node scripts/generate-prompts.mjs && tsc -p tsconfig.json && tsc -p tsconfig.client.json",
+    "check:rust": "node scripts/test-rust.mjs --check",
+    "check:docs": "node scripts/check-doc-health.mjs",
+    "check:release": "node scripts/check-public-release.mjs",
+    "test": "npm run build && npm run check:quality && npm run test:rust && node --test tests/browser/harness.test.mjs && vitest run",
+    "test:browser": "npm run build && node --test tests/browser/harness.test.mjs tests/browser/diagnostics.test.mjs tests/browser/web.test.mjs",
+    "check:full": "npm run check && node --test tests/browser/diagnostics.test.mjs tests/browser/web.test.mjs",
+    "test:flows": "npm run build && vitest run --mode flows",
+    "test:rust": "node scripts/test-rust.mjs",
+    "check": "node scripts/check-public-release.mjs --if-present && npm run check:docs && npm run format:check && npm run typecheck && npm run check:rust && npm test",
+    "build:client": "tsc -p tsconfig.client-build.json && node scripts/build-client.mjs",
+    "prepare": "npm run build",
+    "check:dsh-installation": "node scripts/check-dsh-installation.mjs",
+    "check:dsh-local-integrity": "node scripts/check-local-dsh-integrity.mjs",
+    "format": "prettier --write \"src/**/*.{ts,tsx,mts,cts}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,mts,cts}\"",
+    "check:quality": "node scripts/check-quality.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-config": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-scope": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-persistence": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-query": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-query-sqlite": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-storage": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-storage-json": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.3",
+    "@types/js-yaml": "4.0.9",
+    "@types/node": "22.20.0",
+    "@types/react": "18.3.1",
+    "@types/react-dom": "18.3.0",
+    "prettier": "3.10.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "rolldown": "1.0.3",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  },
+  "overrides": {
+    "vite": "8.0.16"
+  },
+  "dependencies": {
+    "@deepseek-ai/node-addon-system": "0.1.2",
+    "jsonc-parser": "3.3.1",
+    "koffi": "3.1.1",
+    "zod": "4.4.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-session"
+      ],
+      "external": [
+        "react",
+        "react-dom",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ],
+      "platform": "web"
+    }
+  }
+}
