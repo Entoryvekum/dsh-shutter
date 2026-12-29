@@ -15,6 +15,7 @@ export interface PriceFallbackNotice {
   readonly messageId: string
   readonly provider: string
   readonly model: string
+  readonly reason?: string
 }
 
 /** A displayed error is not a business completion; only the returned explicit choice permits recovery. */

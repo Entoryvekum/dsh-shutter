@@ -12,7 +12,7 @@ import { sentContext } from './economic-reference.js'
 
 // Differentiate the design's success curve numerically, without using the
 // production slope, charge accumulator or quality-period lookup.
-async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: number) {
+async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: number, correction: number, timeout: boolean) {
   const db = await maintenanceReadDatabase(f)
   const meter = new ContextMeter(nativeArtifacts.meter)
   try {
@@ -21,8 +21,8 @@ async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: nu
       FROM decision_tasks t JOIN local_measurements c ON c.activityId=t.contextMeasurementActivityId
       JOIN local_measurements b ON b.activityId=c.baselineMeasurementActivityId
       WHERE t.startActivityId=?`).get(task)!
-    const current = Number(reading.currentTokens)
-    const initial = Number(reading.initialTokens)
+    const current = Math.round(Number(reading.currentTokens) * correction)
+    const initial = Math.round(Number(reading.initialTokens) * correction)
     expect(initial).toBeLessThan(256000)
     expect(current).toBeGreaterThan(450000)
     expect(current).toBeLessThan(896000)
@@ -30,9 +30,10 @@ async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: nu
     // executed after replacement, so it belongs to the next period.
     const history = f.adapter.requests.slice(0, -1)
     const inputs = await Promise.all(history.map((request) => meter.countRequest(sentContext(request))))
-    // Earlier responses are 'ok' (one token). The last tool call is
+    // Earlier responses are 'ok' (one token) except for the optional empty timeout. The last tool call is
     // 'quality_source{}' (tokens 61678, 78412 and 25902 in the V4.1 vocabulary).
-    const paid = inputs.reduce((sum, value) => sum + value, 0) + (history.length - 1 + 3) * 2
+    const replies = history.length - 1 - Number(timeout)
+    const paid = inputs.reduce((sum, value) => sum + Math.round(value * correction), 0) + (replies * Math.round(correction) + Math.round(3 * correction)) * 2
     const success = (length: number) => (1 - ((length - 256000) / 640000) ** 2) ** 2
     const loss = (success(current - 1) - success(current + 1)) / 2
     return (paid + 1_000_000) * (current - initial) * loss / success(current)
@@ -43,15 +44,20 @@ async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: nu
 }
 
 describe('quality pressure and permanent hard exhaustion through real public requests', () => {
-  it('uses actual finite Native quality growth to authorize a legal replacement while KV waiting is below the old threshold', async () => {
-    const f = await fixture({ seedRepetitions: 700, setup: host => host.ctx.tools.register(defineContentToolFixture({
+  it.each([{ correction: 1, timeout: false }, { correction: 1.25, timeout: false }, { correction: 1, timeout: true }])('uses actual finite Native quality growth at correction $correction (timeout=$timeout) to authorize a legal replacement while KV waiting is below the old threshold', async ({ correction, timeout }) => {
+    const f = await fixture({ rolloverPrices: { models: {fixed: {fixedCost: 1000000, tiers: [{tierOrdinal: 0,lowerBoundTokens: 0,hitPrice: 1,missPrice: 1,outputPrice: 2}], ...(correction === 1 ? {} : {tokenCorrection:correction})}}}, seedRepetitions: 950, setup: host => host.ctx.tools.register(defineContentToolFixture({
       name: 'quality_source', description: 'Return real source text for the current task.', parameters: {},
       execute: async () => [{ type: 'text', text: '^~`|'.repeat(112500) }],
     })) })
     try {
       const stream = vi.spyOn(f.adapter, 'stream'), original = stream.getMockImplementation()!
-      let renewal = true, grow = false
+      let renewal = true, grow = false, failNext = false
       stream.mockImplementation(async function* (request) {
+        if (failNext && request.purpose !== 'compaction') {
+          failNext = false; f.trace.push('foreground'); f.adapter.requests.push(request)
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'Timed out before first token' } } }
+          return
+        }
         // These are actual scripted provider quantities, independent of Native's complete I.
         yield { type: 'usage', usage: { inputTokens: 100, cacheReadTokens: 800, cacheWriteTokens: 0, outputTokens: 10 } }
         if (grow && request.purpose !== 'compaction') {
@@ -72,14 +78,26 @@ describe('quality pressure and permanent hard exhaustion through real public req
       })
       await f.seed(); f.ctx.shutter.requestRollover(f.agent.session); await f.generate('establish a real raw L1 renewal without resetting the quality baseline')
       renewal = false
+      if (timeout) {
+        failNext = true
+        await f.generate('attempt without any received output or provider usage')
+        const settled = await f.settleForeground(f.agent)
+        expect(settled.provider.purposes.foreground.status).toBe('unknown')
+        expect(settled.local.purposes.foreground.status).toBe('known')
+      }
       // The large tool return now admits a batch independently of H. Deliver its
       // response before the decision's last cache comparison to hold that reference fixed.
       const prepared = Promise.withResolvers<boolean>()
       const stop = f.ctx.on('shutter/maintenance-settled', (op, ok) => {
         if (op.session === f.agent.session && op.reference.kind === 'summary') prepared.resolve(ok)
       })
+      const comparison = () => f.ctx.shutterUI.snapshot().footers.find(row => row.owner === f.agent.id)?.comparison
+      let observed: ReturnType<typeof comparison>
       f.setHook(async (_request,kind) => {
-        if (kind === 'decision') await waitForExecution(prepared.promise, AbortSignal.timeout(30000))
+        if (kind === 'decision') {
+          observed = comparison()
+          await waitForExecution(prepared.promise, AbortSignal.timeout(30000))
+        }
       })
       expect((await f.blocks())[0]!.representation).toBe('raw')
       grow = true
@@ -93,9 +111,12 @@ describe('quality pressure and permanent hard exhaustion through real public req
       const accepted = (await f.ctx.shutter.readCallDetails(f.agent.id, { kind: 'decision-task', taskStartActivityId: task.startActivityId })).decision!
       expect(accepted.force).toBe(false)
       expect(accepted.amounts.Hkv.amount).toBeLessThan(0.9 * accepted.amounts.Kcache.amount!)
-      const pressure = await expectedPressure(f, task.startActivityId)
+      const pressure = await expectedPressure(f, task.startActivityId, correction, timeout)
       expect(accepted.amounts.Kcache.amount).toBe(1_000_000)
       expect(pressure).toBeGreaterThan(0)
+      expect(observed?.threshold).toBe(900000)
+      expect((observed!.benefit! - accepted.amounts.Hkv.amount!) / pressure).toBeCloseTo(1, 8)
+      expect(comparison()).toBeUndefined()
       expect(accepted.amounts.Hquality.amount! / pressure).toBeCloseTo(1, 8)
       expect(accepted.amounts.Hkv.amount! + accepted.amounts.Hquality.amount!).toBeGreaterThan(0.9 * accepted.amounts.Kcache.amount!)
       expect(accepted.authorizedBlockNumbers).toContain(1); expect(accepted.receipts.map(receipt => receipt.blockNumber)).toContain(1)
@@ -125,6 +146,52 @@ describe('quality pressure and permanent hard exhaustion through real public req
       expect(fetched.isError).toBe(false); expect(JSON.stringify(fetched.content)).toContain('UNIQUE RAW BLOCK 1 ')
       expect(f.replacements()).toEqual([])
     } finally { await f.dispose() }
+  })
+
+  it('uses corrected Native context for exhaustion and reconstructs its source across route changes, fork and cold reopen', async () => {
+    const tiers = [{ tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 1, missPrice: 1, outputPrice: 2 }]
+    const f = await fixture({ rolloverPrices: { models: {
+      fixed: { fixedCost: 1000000, tiers, tokenCorrection: 10000 },
+      cheap: { fixedCost: 1, tiers, tokenCorrection: 0.5 },
+    } } }), consumer = f.ctx.plugin({ inject: ['agents', 'sessionPersistence'], apply() {} })
+    await consumer.await()
+    const beforeScope = createScope(consumer.ctx, {}), afterScope = createScope(consumer.ctx, {})
+    let restored: Awaited<ReturnType<typeof fixture>> | undefined
+    try {
+      f.selectModel('cheap')
+      await f.generate('establish the real baseline at half recipe tokens')
+      const early = f.agent.session.snapshotEvents().findLast(event => deriveEventMessage(event) !== null)!
+      expect((await f.overview()).quality.firstExhaustion).toBeNull()
+      f.selectModel('fixed')
+      await f.generate('observe a short recipe input that exceeds the corrected endpoint')
+      const exhausted = (await f.overview()).quality.firstExhaustion!
+      expect(exhausted).not.toBeNull()
+      expect(exhausted.inputTokens).toBeLessThan(896000)
+      expect(exhausted.tokenCorrection).toBe(10000)
+      expect(Math.round(exhausted.inputTokens * exhausted.tokenCorrection!)).toBeGreaterThanOrEqual(896000)
+      f.selectModel('cheap'); f.ctx.shutter.requestRollover(f.agent.session)
+      await f.generate('foreground continues at the smaller correction without restoring maintenance')
+      expect((await f.overview()).quality.current!.tokenCorrection).toBe(0.5)
+      expect((await f.overview()).quality.firstExhaustion).toEqual(exhausted)
+      expect(f.trace).toEqual(['foreground','foreground','foreground'])
+      const late = f.agent.session.snapshotEvents().findLast(event => deriveEventMessage(event) !== null)!
+      const before = await f.ctx.shutter.forkAgent(beforeScope.ctx, f.agent.id, early.seq, { sessionId: SessionId('before-corrected-exhaustion') })
+      expect((await f.ctx.shutter.readOverview(before.id)).quality.firstExhaustion).toBeNull()
+      const after = await f.ctx.shutter.forkAgent(afterScope.ctx, f.agent.id, late.seq, { sessionId: SessionId('after-corrected-exhaustion') })
+      expect((await f.ctx.shutter.readOverview(after.id)).quality.firstExhaustion).toEqual(exhausted)
+      const db = await maintenanceReadDatabase(f)
+      try {
+        expect(Number(db.prepare('SELECT inputTokens FROM local_measurements WHERE activityId=?').get(exhausted.activityId)!.inputTokens)).toBe(exhausted.inputTokens)
+        expect(Number(db.prepare('SELECT firstExhaustionMeasurementActivityId AS id FROM quality_measurement_references').get()!.id)).toBe(exhausted.activityId)
+      } finally { db.close() }
+      await beforeScope.dispose(); await afterScope.dispose(); await f.stop()
+      // The installation now has default correction; retained measurements keep their original source.
+      restored = await fixture({ root: f.root, resume: true })
+      expect((await restored.overview()).quality.firstExhaustion).toEqual(exhausted)
+      await restored.generate('continue after reopening with new installation prices')
+      expect((await restored.overview()).quality.firstExhaustion).toEqual(exhausted)
+      expect(restored.trace).toEqual(['foreground'])
+    } finally { try { await restored?.dispose() } finally { try { await beforeScope.dispose() } finally { try { await afterScope.dispose() } finally { await f.dispose() } } } }
   })
 
   it('restores the original exhaustion fact without model regeneration and inherits it only after its real message cut', async () => {

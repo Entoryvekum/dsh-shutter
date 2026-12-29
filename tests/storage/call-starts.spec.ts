@@ -104,7 +104,7 @@ describe('actual call-start original-price transaction',()=>{
     const adopted=transaction(db,true,()=>adoptRoutePrice(db,{provider:'provider',model:'model'},rule()))
     expect(readPriceRule(db,adopted.priceActivityId).tiers).toEqual(rule().tiers)
     const corrupt=Number(db.prepare("INSERT INTO activities(kind) VALUES ('price-adoption')").run().lastInsertRowid)
-    db.prepare('INSERT INTO price_adoptions VALUES (?,1,1)').run(corrupt)
+    db.prepare('INSERT INTO price_adoptions VALUES (?,1,1,NULL)').run(corrupt)
     expect(()=>readPriceRule(db,activityId(corrupt))).toThrow('complete dense tier array')
   })
   it('seeds every genuinely new price group with existing signed Q and unprepared U but zero original-group P/V',()=>{

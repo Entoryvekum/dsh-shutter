@@ -51,7 +51,7 @@ async function roleFixture(name: string) {
     for (const block of blocks) yield block
     yield { type: 'finish', reason: { kind: ordinal === 2 ? 'tool-calls' : 'stop' } }
   })
-  f.ctx.on('agent/request-error', async () => ({ kind: 'retry' }))
+  f.ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
   const handle = await f.ctx.agents.create({ sessionId: SessionId(name), agentOptions: route })
   return { f, handle, entered: entered.promise, release: () => permit.resolve(), async dispose() { permit.resolve(); vi.restoreAllMocks(); await f.dispose() } }
 }
@@ -63,7 +63,7 @@ describe('original raw/member identities through real public DSH sources', () =>
       agent.followup(input('actual tool input')); await fixture.entered
       fixture.release(); await agent.whenIdle()
       f.ctx.tools.register(defineContentToolFixture({ name: 'late_schema', description: 'genuine schema metadata', parameters: {}, async execute() { return [] } }))
-      agent.followup(input('alpha beta gamma delta '.repeat(1_400))); await agent.whenIdle()
+      agent.followup(input('alpha beta gamma delta '.repeat(1_700))); await agent.whenIdle()
       agent.followup(input('seal all prior original roles')); await agent.whenIdle()
       const { refs } = await source(f, agent), prefix = await lifecyclePrefix(f, agent)
       verify(refs, prefix)
@@ -92,7 +92,7 @@ describe('original raw/member identities through real public DSH sources', () =>
         message: createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [] }) }, { surfaceOp: 'append' })
       expect(deriveEventMessage(emptySystem)).toBeNull(); expect(deriveEventMessage(emptyDeveloper)).toBeNull()
       fixture.release(); await agent.whenIdle()
-      agent.followup(input('alpha beta gamma delta '.repeat(1_400))); await agent.whenIdle()
+      agent.followup(input('alpha beta gamma delta '.repeat(1_700))); await agent.whenIdle()
       agent.followup(input('seal null members without dropping source')); await agent.whenIdle()
       const { refs } = await source(f, agent), prefix = await lifecyclePrefix(f, agent)
       verify(refs, prefix)
@@ -103,7 +103,7 @@ describe('original raw/member identities through real public DSH sources', () =>
   })
 
   it('keeps original refs unchanged across two genuine receipts while actual model input uses the new representation', async () => {
-    const f = await lifecycleFixture('message-real-replacements'), large = 'alpha beta gamma delta '.repeat(1_400)
+    const f = await lifecycleFixture('message-real-replacements'), large = 'alpha beta gamma delta '.repeat(1_700)
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('message-replacements'), agentOptions: route })
       const firstInput = input(large)
@@ -112,7 +112,9 @@ describe('original raw/member identities through real public DSH sources', () =>
       verify(original.refs, prefix)
       f.ctx.shutter.requestRollover(agent.session); agent.followup(input('prepare original once')); await agent.whenIdle()
       for (const representation of ['reduced', 'minimal'] as const) {
-        agent.followup(input(large)); await agent.whenIdle()
+        // Advance past the previous representation's L1, L2 or L3 retention period.
+        const aging = representation === 'reduced' ? large : 'alpha beta gamma delta '.repeat(8_300)
+        agent.followup(input(aging)); await agent.whenIdle()
         f.ctx.shutter.requestRollover(agent.session); agent.followup(input(`apply ${representation}`)); await agent.whenIdle()
         const current = await source(f, agent)
         expect(current.refs).toEqual(original.refs)
@@ -136,7 +138,7 @@ describe('original raw/member identities through real public DSH sources', () =>
     let gap: SessionEvent | undefined
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('message-null-gap'), agentOptions: route })
-      agent.followup(input('alpha beta gamma delta '.repeat(1_400))); await agent.whenIdle()
+      agent.followup(input('alpha beta gamma delta '.repeat(1_700))); await agent.whenIdle()
       f.ctx.on('session/event', (session, event) => {
         if (session !== agent.session || gap !== undefined || event.type !== 'user/message' || readBlockTag(event.data)?.kind !== 'shutter-block-end') return
         const start = f.events.findLast(event => event.type === 'step/start')
@@ -144,7 +146,7 @@ describe('original raw/member identities through real public DSH sources', () =>
         const { turn, step } = start.data
         queueMicrotask(() => { if (gap === undefined) gap = session.append('system/message', { turn, step, message: createSystemMessage('') }, { surfaceOp: 'append' }) })
       })
-      agent.followup(input('alpha beta gamma delta '.repeat(1_400))); await agent.whenIdle()
+      agent.followup(input('alpha beta gamma delta '.repeat(1_700))); await agent.whenIdle()
       if (gap === undefined) throw new Error('The actual null-derived original was not appended')
       expect(deriveEventMessage(gap)).toBeNull()
       await expect(f.ctx.shutter.readOverview(agent.id)).rejects.toMatchObject({ code: 'SESSION_SOURCE_NOT_READY' })
@@ -161,7 +163,7 @@ describe('original raw/member identities through real public DSH sources', () =>
     let next: Fixture | undefined
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('message-reopen'), agentOptions: route })
-      for (const text of ['alpha beta gamma delta '.repeat(1_400), 'seal first block']) { agent.followup(input(text)); await agent.whenIdle() }
+      for (const text of ['alpha beta gamma delta '.repeat(1_700), 'seal first block']) { agent.followup(input(text)); await agent.whenIdle() }
       const original = await source(f, agent), prefix = await lifecyclePrefix(f, agent)
       await f.dispose()
       next = await lifecycleFixture('message-reopened', true, f.options)
@@ -179,7 +181,7 @@ describe('original raw/member identities through real public DSH sources', () =>
     const f = await lifecycleFixture('message-same-id-occurrences')
     try {
       const first = await f.ctx.agents.create({ sessionId: SessionId('message-occurrence'), agentOptions: route })
-      for (const text of ['alpha beta gamma delta '.repeat(1_400), 'seal original occurrence']) { first.agent.followup(input(text)); await first.agent.whenIdle() }
+      for (const text of ['alpha beta gamma delta '.repeat(1_700), 'seal original occurrence']) { first.agent.followup(input(text)); await first.agent.whenIdle() }
       const old = readers(f, first.agent), original = await source(f, first.agent)
       await first.dispose()
       expect(() => old.readOverview()).toThrow('closing')

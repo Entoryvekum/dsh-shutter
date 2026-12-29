@@ -261,7 +261,7 @@ describe('native DeepSeek metric through TypeScript', () => {
       expect(direct.status).toBe(0)
       const expected = (JSON.parse(direct.stdout) as { tokens: number }).tokens
       expect(await meter.countRequest(context)).toBe(expected)
-      const restored = await ctx.agents.create({ sessionId: SessionId('meter-replayed'), seed: history.events })
+      const restored = await ctx.agents.createFromData(await ctx.sessionData.create(SessionId('meter-replayed'), {}, { seed: history.events }))
       expect(await meter.countRequest({ messages: restored.agent.session.deriveMessages(), tools: [tool] })).toBe(expected)
       session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'summary' }] }), {
         surfaceOp: { op: 'replace', startSeq: first.seq, endSeq: resultB.seq }, sourceEventSeqs: [first.seq, assistant.seq, resultA.seq, resultB.seq],
@@ -375,6 +375,19 @@ describe('FIFO process lifecycle and cancellation', () => {
       expect(failure).toBeInstanceOf(Error)
       expect(await count).toBe(failure)
       expect(await outcome(fixture.meter.hash([]))).toBe(failure)
+    } finally { await fixture.dispose() }
+  })
+
+  it.each([
+    {tokens:1}, {units:[]}, {units:[[2,['ab']]]}, {units:[[3,['bad']]]},
+    {units:[[3,['a','a']]]}, {units:[[1,['a']],[2,['bc']]]}, {inputError:'unexpected'},
+  ])('latches a corrupt literal source window reply %# without shifting the next request',async reply=>{
+    const fixture=await fake('raw',JSON.stringify(reply)+'\n')
+    try {
+      const [failure,queued]=await Promise.all([outcome(fixture.meter.sourceWindows('abc',false)),outcome(fixture.meter.countOutput('next'))])
+      expect(failure).toMatchObject({message:'invalid context meter reply'})
+      expect(queued).toBe(failure)
+      expect(await outcome(fixture.meter.sourceWindows('abc',true))).toBe(failure)
     } finally { await fixture.dispose() }
   })
 

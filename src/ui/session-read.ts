@@ -10,7 +10,7 @@ import { readLoadedRawRange } from './loaded-range.js'
 import { UIReadNoticeSchema, CallDetailSelectionSchema } from './read-codecs.js'
 import { equalRawRange, SessionTaskWindow } from './session-task-window.js'
 import type { UIReadNotice, UISnapshot } from './protocol.js'
-import type { UISubscription, SessionReadSnapshot } from './view.js'
+import { subscriptionEnded, type UISubscription, type SessionReadSnapshot } from './view.js'
 
 interface ReadSource {
   readonly baseline: UISnapshot
@@ -277,7 +277,7 @@ export class SessionReadView {
             { rawRange: null },
             AbortSignal.any([signal, source.cancellation.signal]),
           ),
-        ended: () => new Error('Published Session read stream ended'),
+        ended: (accepted) => subscriptionEnded('会话订阅', accepted),
         carrierFailed: () => {
           if (this.source === source) this.revoke({ state: 'reconnecting' })
         },

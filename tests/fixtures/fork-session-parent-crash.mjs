@@ -93,6 +93,9 @@ try {
       ? join(input.root, 'storage', ...parts.slice(1)) : join(input.root, 'home', ...parts))
   })
   class ParentAdapter extends LlmAdapter {
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+    }
     async *stream() {
       yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Actual durable parent response before its missing seal' } }
       yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 } }

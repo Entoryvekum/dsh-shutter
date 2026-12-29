@@ -35,7 +35,7 @@ it.each(['cancel','provider abort','independent error','close error'])('classifi
 
 /** Only the genuine public middleware iterator is controlled. Undefined is a real thrown
  * value, never a missing error or a successful stream/SQL completion. */
-it.for(['factory', 'next', 'return'] as const)('preserves actual %s failures from the original public SDK iterator and its issued close', async stage => {
+it.for(['factory', 'first pull', 'next', 'return'] as const)('preserves actual %s failures from the original public SDK iterator and its issued close', async stage => {
   const f = await maintenanceCallFixture(fixtureDirectory)
   let returns = 0, pulls = 0
   const stop = f.ctx.on('llm/stream', () => {
@@ -45,6 +45,7 @@ it.for(['factory', 'next', 'return'] as const)('preserves actual %s failures fro
       return {
         async next() {
           const index = pulls++
+          if (stage === 'first pull') throw undefined
           if (stage === 'next' && index === 2) throw undefined
           return index < chunks.length ? { done: false as const, value: chunks[index]! }
             : { done: true as const, value: undefined }
@@ -75,11 +76,16 @@ it.for(['factory', 'next', 'return'] as const)('preserves actual %s failures fro
     const call = details.calls[0]!
     expect(call.end!.kind).toBe('error')
     expect(call.originalPrice.tiers).toEqual(f.price.tiers)
-    expect(call.provider!.quantities).toEqual(stage === 'factory'
+    const hasUsage = stage === 'next' || stage === 'return'
+    expect(call.provider!.quantities).toEqual(!hasUsage
       ? null
       : { uncachedInput: 17, cacheRead: 2, cacheWrite: 0, output: 11 })
     expect(call.localBill.status).toBe(stage === 'factory' ? 'unknown' : 'known')
-    expect(call.providerBill.status).toBe(stage === 'factory' ? 'unknown' : 'known')
+    expect(call.providerBill.status).toBe(hasUsage ? 'known' : 'unknown')
+    if (!hasUsage) {
+      const output = stage === 'factory' ? null : 0
+      expect(call.local).toMatchObject({ reasoningTokens: output, visibleOutputTokens: output })
+    }
     expect(call.pendingCalculations).toEqual([])
     expect(f.binding.signal.aborted).toBe(false)
     expect(f.failures).toEqual([])

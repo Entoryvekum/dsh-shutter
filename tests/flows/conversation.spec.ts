@@ -70,10 +70,18 @@ it('automatic compression survives restart and lookup recovers the original with
 it('locates each paragraph group of a long tool result in the real summary request', async () => {
   const f = await fixture()
   const name = 'read_report'
-  const text = Array.from(
-    { length: 40 },
-    (_, i) => 'Paragraph ' + i + ' ' + 'one two three four '.repeat(60),
-  ).join('\n\n')
+  // Each paragraph fits one unit, two never fit. Vary both
+  // byte widths and line lengths so the same offset cannot locate every unit.
+  const symbols = ['🙂', 'Lean', '𐐷', 'e\u0301']
+  const paragraphs = Array.from({ length: 40 }, (_, i) => {
+    const lines = Array.from(
+      { length: 15 + (i % 6) },
+      (_, j) =>
+        `第 ${i}.${j} 行、${symbols[j % symbols.length]} have h${j} : x ≤ ${i * 100 + j} := by omega`,
+    )
+    return [`Paragraph ${i}`, ...lines].join('\n')
+  })
+  const text = paragraphs.join('\n\n')
   const unregister = f.ctx.tools.register(
     defineContentToolFixture({
       name,
@@ -115,17 +123,21 @@ it('locates each paragraph group of a long tool result in the real summary reque
     const parts = readPreparationHints(instruction.text)
       .flatMap((t) => t.source_units)
       .filter((u) => u.kind === 'tool_return' && u.tool === name)
-    expect(parts.length).toBeGreaterThan(1)
-    expect(
-      parts.every(
-        (u, i) =>
-          u.part === i + 1 &&
-          u.parts === parts.length &&
-          u.parent_source === parts[0]!.parent_source,
-      ),
-    ).toBe(true)
-    expect(parts[0]!.start_excerpt).toContain('Paragraph 0')
-    expect(parts.at(-1)!.end_excerpt).toBe(text.slice(-80))
+    expect(parts).toHaveLength(paragraphs.length)
+    const [block, start] = parts[0]!.source.split('.').map(Number)
+    expect(parts.map((u) => u.source)).toEqual(parts.map((_, i) => block + '.' + (start! + i)))
+    for (const [i, part] of parts.entries()) {
+      expect(part.start_excerpt).toContain(`Paragraph ${i}`)
+      expect(part.end_excerpt).toBeTruthy()
+      expect(paragraphs[i]!.startsWith(part.start_excerpt!)).toBe(true)
+      expect(paragraphs[i]!.endsWith(part.end_excerpt!)).toBe(true)
+    }
+    expect((await f.blocks()).find((b) => b.blockNumber === block)?.summary).toBeTruthy()
+    const followup = 'continue after indexing the report'
+    await f.generate(followup)
+    await f.settleForeground(f.agent)
+    expect(f.trace.at(-1)).toBe('foreground')
+    expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain(followup)
   } finally {
     unregister()
     await f.dispose()
@@ -374,7 +386,7 @@ it('runs foreground PTC, summarizes its tool result and retrieves the original t
     const [first, second] = await program(
       'initial-report',
       'console.log(await tools.read_report({}))',
-      'Read the report. ' + 'case description '.repeat(2300),
+      'Read the report. ' + 'case description '.repeat(3300),
     )
     expect(first).not.toContain(marker)
     expect(second).toContain(marker)

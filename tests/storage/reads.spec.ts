@@ -21,7 +21,7 @@ function fixture() {
   event('model/selection')
   const enrollment=a('enrollment');db.prepare('INSERT INTO enrollments VALUES (?)').run(enrollment)
   db.exec("INSERT INTO session_metadata VALUES ('reader','meter',NULL); INSERT INTO routes VALUES (1,'provider','model'); INSERT INTO preparation_volume VALUES (0,0); INSERT INTO session_statistics VALUES (0,0,0,0,0,0,0,0)")
-  const price=a('price-adoption');db.prepare('INSERT INTO price_adoptions VALUES (?,1,1)').run(price);db.prepare('INSERT INTO price_tiers VALUES (?,0,0,0.1,0.2,0.3)').run(price)
+  const price=a('price-adoption');db.prepare('INSERT INTO price_adoptions VALUES (?,1,1,NULL)').run(price);db.prepare('INSERT INTO price_tiers VALUES (?,0,0,0.1,0.2,0.3)').run(price)
   const start=event(),body=event(),end=event(),history=a('foreground-history-measurement')
   db.prepare('INSERT INTO foreground_history_measurements VALUES (?,?,4001,0,4,0)').run(history,end.id)
   const seal=a('block-seal')

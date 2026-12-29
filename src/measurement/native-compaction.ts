@@ -53,22 +53,24 @@ async function restartBackends(fibers: readonly Fiber[]): Promise<void> {
     throw new AggregateError(errors, 'Failed to reconfigure native automatic compaction')
 }
 
-const automaticEvents = new Set(['agent/pre-step', 'agent/request-error'])
+const automaticEvents = new Set(['agent/pre-step', 'agent/request-finish'])
 
-/** Cordis 4.2 allows internal/listener to replace a registration by returning its disposer.
+/** Cordis 4.3 allows internal/listener to replace a registration by returning its disposer.
  * Register on the original backend context so its preset, order and lifetime remain intact.
  * The synchronous inner on() re-enters this hook once for the wrapping listener itself. */
 function filterAutomaticListeners(ctx: Context, allow: (agent: Agent) => boolean) {
   let registering: Fiber | undefined
   return ctx.on(
     'internal/listener',
-    function (name, listener, options) {
+    function (name, listener, options: unknown) {
       if (
         !automaticEvents.has(name) ||
         registering === this.fiber ||
         !isNativeCompaction(this.fiber)
       )
         return
+      // Cordis 4.3 passes registration options here despite declaring a boolean.
+      if (typeof options !== 'object' || !options) throw new Error('Unexpected listener options')
       const previous = registering
       registering = this.fiber
       try {

@@ -1,3 +1,4 @@
+import { correctedTokens, localBillQuantities } from '../../economics/token-correction.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { EconomicAmount } from '../../economics/amount.js'
 import { knownAmount, unknownAmount } from '../../economics/amount.js'
@@ -383,7 +384,9 @@ function localReading(
     pulled === false ||
     (pulled === null
       ? tier !== null
-      : tier !== selectPriceTier(price, input.inputTokens).tierOrdinal)
+      : tier !==
+        selectPriceTier(price, correctedTokens(input.inputTokens, price.tokenCorrection))
+          .tierOrdinal)
   )
     throw new Error('Selected local measurement contradicts its actual end/original input')
   validateCallCacheInput(comparison, input.inputTokens)
@@ -408,14 +411,15 @@ function localReading(
     bill: !complete
       ? unknownAmount(0)
       : knownAmount(
-          priceTierQuantities(price.tiers[tier]!, {
-            uncachedInput: 0,
-            cacheRead: input.cacheRead!,
-            cacheWrite: cacheMiss!,
-            output: safeInteger(
-              BigInt(input.reasoningTokens!) + BigInt(input.visibleOutputTokens!),
+          priceTierQuantities(
+            price.tiers[tier]!,
+            localBillQuantities(
+              input.inputTokens,
+              input.cacheRead!,
+              safeInteger(BigInt(input.reasoningTokens!) + BigInt(input.visibleOutputTokens!)),
+              price.tokenCorrection,
             ),
-          }),
+          ),
         ),
   }
 }

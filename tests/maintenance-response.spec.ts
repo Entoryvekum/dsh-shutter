@@ -10,7 +10,7 @@ const call = (index: number, id: string, name: string | undefined, argumentsDelt
 function response(chunks: readonly StreamChunk[], ending: Parameters<MaintenanceResponseAssembler['finish']>[0] = { kind: 'complete' }) {
   const assembler = new MaintenanceResponseAssembler(route)
   for (const [time, chunk] of chunks.entries()) assembler.push({ time, chunk })
-  return assembler.finish(ending)
+  return assembler.finish(ending, chunks.length ? true : null)
 }
 function cold(value: unknown) { return readMaintenanceResponse(JSON.parse(canonicalJson(value))) }
 
@@ -83,7 +83,15 @@ describe('actual maintenance response: sole four-column current format', () => {
     expect(noPull.assembledResponse).toBeNull(); expect(noPull.retainedToolCalls).toBeNull()
     const usageOnly = cold(response([{ type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } }], { kind: 'error', error: new Error('EOF') }).response)
     expect(usageOnly.streamOutcome.usage).toEqual({ inputTokens: 0, outputTokens: 0 })
-    expect(usageOnly.assembledResponse).toBeNull(); expect(usageOnly.retainedToolCalls).toBeNull()
+    expect(usageOnly.assembledResponse).toEqual([]); expect(usageOnly.retainedToolCalls).toEqual([])
+  })
+
+  it.each([true, false, null])('distinguishes empty output from missing evidence after cancellation (pull=%s)', pull => {
+    const result = new MaintenanceResponseAssembler(route).finish({ kind: 'cancelled', error: new Error('cancelled') }, pull)
+    expect(result.endKind).toBe('cancelled')
+    expect(cold(result.response)).toMatchObject({
+      assembledResponse: pull ? [] : null, retainedToolCalls: pull ? [] : null, replayMessage: null,
+    })
   })
 
   it('keeps actual usage/error finish and invalidates new business output after late error', () => {
@@ -143,11 +151,11 @@ describe('actual maintenance response: sole four-column current format', () => {
     const chunk: StreamChunk = { type: 'text-delta', index: 1, text: 'fixed' }
     assembler.push({ time: 3, chunk }); chunk.text = 'mutated'; actualRoute.model = 'later'
     assembler.push({ time: 4, chunk: { type: 'finish', reason: { kind: 'stop' } } })
-    const result = assembler.finish({ kind: 'complete' }), fixed = readMaintenanceResponse(result.response)
+    const result = assembler.finish({ kind: 'complete' }, true), fixed = readMaintenanceResponse(result.response)
     expect(fixed.assembledResponse).toEqual([{ type: 'text', text: 'fixed' }]); expect(fixed.replayMessage?.source).toMatchObject(route)
     expect(chunk.text).toBe('mutated'); expect(Object.isFrozen(actualRoute)).toBe(false)
     expect(() => assembler.push({ time: 5, chunk })).toThrow('already completed')
-    expect(() => assembler.finish({ kind: 'complete' })).toThrow('already completed')
+    expect(() => assembler.finish({ kind: 'complete' }, true)).toThrow('already completed')
   })
 
   it('rejects protocol-invalid normal tool finishes without fabricating a replay', () => {
@@ -247,4 +255,14 @@ describe('actual maintenance response: sole four-column current format', () => {
       { inputTokens: 0, outputTokens: 0, secret: true }])
       expect(() => prepareMaintenanceResponse({ ...base, streamOutcome: { usage } })).toThrow()
   })
+})
+
+it('retains the fitted DSH completion cap on cold replay and rejects invalid cap evidence', () => {
+  const reason = { kind: 'max-tokens', maxTokens: 2048 } as const
+  const saved = response([{ type: 'finish', reason }]).response
+  expect(cold(saved).streamOutcome.finish).toEqual(reason)
+  for (const maxTokens of [0, -1, 1.1, '2048', Number.MAX_SAFE_INTEGER + 1]) {
+    const streamOutcome = { ...saved.streamOutcome, finish: { ...reason, maxTokens } }
+    expect(() => cold({ ...saved, streamOutcome })).toThrow('Invalid maxTokens')
+  }
 })

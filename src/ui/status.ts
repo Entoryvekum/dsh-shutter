@@ -1,6 +1,6 @@
 import type { ShutterStatus, StatusPages } from './host-status.js'
 import { projectStatusBlock } from './host-status.js'
-import { formatEconomicAmount, formatSummaryCostRatio } from './host-economics.js'
+import { formatBill, formatEconomicAmount, formatSummaryCostRatio } from './host-economics.js'
 import type { CallDetails } from '../storage/reads/call-detail-reads.js'
 import type { HistoryAnchorReference } from '../storage/core/source-types.js'
 import type { LoadedTaskRange } from '../storage/reads/loaded-task-range.js'
@@ -37,7 +37,7 @@ export function formatCallDetailsMarkdown(detail: CallDetails): string {
       '',
       '| 本地费用 | provider 费用 | 待计量 |',
       '| :--- | :--- | :--- |',
-      `| ${cell(formatEconomicAmount(call.localBill))} | ${cell(formatEconomicAmount(call.providerBill))} | ` +
+      `| ${cell(formatBill(call.localBill))} | ${cell(formatBill(call.providerBill))} | ` +
         `${call.pendingCalculations.join(', ') || '无'} |`,
       '',
       '本地 / provider 独立已接受读数：',
@@ -105,8 +105,12 @@ export function formatCallDetailsMarkdown(detail: CallDetails): string {
 const representation = { raw: '原文', reduced: 'reduced', minimal: 'minimal', hidden: '已隐藏' }
 type Block = ShutterStatus['blocks']['blocks'][number]
 
-function blockRow(block: Block, history: HistoryAnchorReference | null): string {
-  const view = projectStatusBlock(block, history)
+function blockRow(
+  block: Block,
+  history: HistoryAnchorReference | null,
+  correction?: number,
+): string {
+  const view = projectStatusBlock(block, history, correction)
   const life = view.lifecycle
   const open = block.sealActivityId === null
   const pending = open ? '未封块' : '未测量'
@@ -135,7 +139,9 @@ function blockSection(blocks: ShutterStatus['blocks'], continued = false) {
     '',
     '| 块号 | 已摘要 | 当前内容 | 保留期 | 原文长度 | reduced 长度 | minimal 长度 | 保护原因 |',
     '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
-    ...blocks.blocks.map((block) => blockRow(block, blocks.foregroundHistory)),
+    ...blocks.blocks.map((block) =>
+      blockRow(block, blocks.foregroundHistory, blocks.tokenCorrection),
+    ),
   ]
 }
 
@@ -248,8 +254,7 @@ export function formatStatusContinuation(page: StatusPages): string {
 
 export function formatStatusMarkdown(status: ShutterStatus): string {
   const { overview, blocks, summaryTasks, decisionTasks, detail } = status
-  const price = (amount: Parameters<typeof formatEconomicAmount>[0]) =>
-    cell(formatEconomicAmount(amount))
+  const price = (amount: Parameters<typeof formatBill>[0]) => cell(formatBill(amount))
   const purposes = { foreground: '主对话', summary: '摘要', decision: '压缩决策' }
   return [
     '### 当前概览',
@@ -258,7 +263,7 @@ export function formatStatusMarkdown(status: ShutterStatus): string {
     '',
     '| 本地累计费用 | 供应商累计费用 | 摘要费用占比（本地） |',
     '| :--- | :--- | :--- |',
-    `| ${price(overview.local.total)} | ${price(overview.provider.total)} | ${formatSummaryCostRatio(overview.summaryCostRatio)} |`,
+    `| ${price(overview.local.total)} | ${price(overview.provider.total)} | ${formatSummaryCostRatio(overview)} |`,
     '',
     '两列费用都按调用时的价格计算，分别来自本地计量和供应商用量，请勿相加。',
     '',
@@ -275,7 +280,7 @@ export function formatStatusMarkdown(status: ShutterStatus): string {
     '',
     `待摘要的块已测得 ${overview.volume.pendingTokens} token，另有 ${overview.volume.pendingMeasurements} 块未测量。其中参与等待估算的内容为 ${overview.statistics.unpreparedWaitingTokens} token。`,
     '',
-    `已到期块的等待成本为 ${price(overview.waiting.Hkv)}，待摘要块的预计等待成本为 ${price(overview.waiting.Hu)}。这两项用于估计压缩收益，不额外收费。`,
+    `已到期块的等待成本为 ${formatEconomicAmount(overview.waiting.Hkv)}，待摘要块的预计等待成本为 ${formatEconomicAmount(overview.waiting.Hu)}。这两项用于估计压缩收益，不额外收费。`,
     '',
     '### 当前对话范围内的摘要任务',
     '',

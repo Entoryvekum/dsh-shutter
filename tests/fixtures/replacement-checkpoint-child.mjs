@@ -42,6 +42,9 @@ async function run() {
   let handle
   try {
     class UnexpectedModel extends LlmAdapter {
+      async resolveModel(provider, model) {
+        return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+      }
       async *stream() {
         throw new Error('An outstanding replacement must precede any model call')
       }

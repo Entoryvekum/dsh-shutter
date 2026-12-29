@@ -1,5 +1,7 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
+const decisionTargets = 'Targets (locate each block by its number and hash):\n'
+
 /** Test-only provider routing follows task instructions, never the shared tool set. */
 export function maintenanceKind(request: GenerateOptions) {
   return maintenanceTask(request)?.kind
@@ -14,7 +16,7 @@ export function maintenanceTask(request: GenerateOptions) {
         message.content.some(
           (part) =>
             part.type === 'text' &&
-            (part.text.includes('The purpose of this branch is to ') ||
+            (part.text.includes(decisionTargets) ||
               part.text.includes('For each requested block, prepare')),
         ),
     )
@@ -23,7 +25,7 @@ export function maintenanceTask(request: GenerateOptions) {
     .join('\n')
   if (instruction === undefined)
     throw new Error('Test provider received no maintenance instructions')
-  if (instruction.includes('choose the representation and new retention level'))
+  if (instruction.includes(decisionTargets))
     return { kind: 'decision' as const, instruction }
   if (instruction.includes('For each requested block, prepare'))
     return { kind: 'preparation' as const, instruction }

@@ -51,7 +51,7 @@ async function fixture() {
     const call=await store.beginMaintenanceCall({taskStartActivityId:started.taskStartActivityId,route:{provider:'maintenance',model:'engine'},price:source.price,generationOptions:{},baseCallStartActivityId:null,
       parts:[{payload:'fixed actual decision instruction'}],cacheInput:{referenceStatus:'none',referenceInputHash:null,sharedPrefixTokens:0,estimationRule:'ideal-prefix-v1'}})
     const end=await store.finishMaintenanceCall({startActivityId:call.startActivityId,endKind:'complete',pullObserved:true,response:{streamOutcome:{finish:{kind:'stop'}},assembledResponse:[{type:'text',text:'scripted complete choices'}],replayMessage:null,retainedToolCalls:null}})
-    const choices:DecisionChoice[]=source.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(source.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:'hidden',retentionLevel:null}))
+    const choices:DecisionChoice[]=source.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(source.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:'reduced',retentionLevel:2}))
     const capture:CaptureDecisionEconomics={taskStartActivityId:started.taskStartActivityId,callEndActivityId:end.endActivityId,choices,planInputTokens:50,liveReferences:[]}
     return {started,call,end,choices,capture}
   }

@@ -1,3 +1,4 @@
+import type { SubagentSeed } from '../../runtime/subagent-fork.js'
 import type { SessionInitializationRead } from './session-initialization-types.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -271,6 +272,7 @@ function prepareInitializationContext(
   read: SessionInitializationRead,
   entry: SessionSourceEntry,
   signal?: AbortSignal,
+  seed?: SubagentSeed,
 ) {
   const persistence = agent.ctx.get('sessionPersistence')
   const session = agent.session
@@ -308,7 +310,7 @@ function prepareInitializationContext(
   if (
     fresh !== null &&
     (probe.hasShutterEvidence ||
-      !canAwaitFirstInput(events, registration) ||
+      !canAwaitFirstInput(events, registration, seed?.kind === 'fresh' ? seed.inherited : 0) ||
       !events.some((event) => event.seq >= registration && isAdmissionInput(event)))
   )
     throw new Error('Fresh enrollment requires the actual first input of an eligible empty Session')
@@ -340,6 +342,7 @@ function prepareInitializationContext(
     probe,
     fresh,
     knownOwner,
+    seed,
     options,
     stopping,
     cancellation,
@@ -363,6 +366,7 @@ export function initializeSessionStorage(
   read: SessionInitializationRead,
   entry: SessionSourceEntry,
   signal?: AbortSignal,
+  seed?: SubagentSeed,
 ): Promise<
   | {
       readonly binding: Binding<SessionStore>
@@ -371,7 +375,7 @@ export function initializeSessionStorage(
     }
   | undefined
 > {
-  const context = prepareInitializationContext(agent, input, read, entry, signal)
+  const context = prepareInitializationContext(agent, input, read, entry, signal, seed)
   let actual: Promise<InitializationResult>
   // Scope exit joins only the internal resource body. The outer Promise separately
   // observes unregister errors; neither waits for SDK.closed or future publication.
@@ -442,6 +446,7 @@ async function recoverInitializationBinding(
     owner,
     { meterSignature: options.meterSignature, material: read },
     cancellation,
+    context.seed?.kind === 'fork' ? context.seed.collect : undefined,
   )
   current()
   ownership.binding = claimStorageBinding(owner, (held) =>
@@ -492,7 +497,8 @@ async function assertUnmanagedFilesAbsent(
     }
     throw new Error('Session management files exist without their existing guard')
   }
-  if (probe.hasShutterEvidence) throw new Error('Managed Session has no existing target guard')
+  if (probe.hasShutterEvidence && context.seed?.kind !== 'fork')
+    throw new Error('Managed Session has no existing target guard')
 }
 
 /** One real classification resource is closed once. Only its unproven conclusion or
@@ -570,22 +576,26 @@ async function createInitializationOwner(
 ): Promise<InitializationResult> {
   const { agent, options, fresh, probe, events, current, entryRawEnd } = context
   const paths = sessionPaths(identity.canonicalRoot, agent.id)
+  const fork = context.seed?.kind === 'fork'
   ownership.guard = await tryAcquireTargetGuard(paths, fresh === null)
   current()
   if (ownership.guard === undefined) {
     await assertUnmanagedFilesAbsent(context, paths)
-    return
+    if (!fork) return
+    ownership.guard = await tryAcquireTargetGuard(paths, false)
+    current()
+    if (!ownership.guard) throw new Error('Missing subagent target guard')
   }
   const heldGuard = ownership.guard
   const classified = await classifyInitializationTarget(context, ownership, paths)
   current()
-  if (classified.kind !== 'target' && fresh === null) {
+  if (classified.kind !== 'target' && fresh === null && !fork) {
     if (probe.hasShutterEvidence) throw new Error('Managed Session has no initialized target')
     return
   }
   const owner = installStorageOwner({ ...identity, guard: heldGuard })
   ownership.guard = undefined // One-way actual guard transfer; creator has no later release authority.
-  if (classified.kind !== 'target') {
+  if (classified.kind !== 'target' && !fork) {
     ownership.binding = claimStorageBinding(owner, (held) =>
       SessionStore.initialize(
         { guard: held, meterSignature: options.meterSignature, onCommitted: options.onCommitted },

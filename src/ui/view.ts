@@ -3,7 +3,15 @@ import type { Overview } from '../storage/reads/overview.js'
 import type { RawRefRange } from '../storage/core/source-types.js'
 import type { SummaryTaskReference } from '../storage/reads/summary-task-reads.js'
 import type { DecisionTaskReference } from '../storage/reads/decision-task-reads.js'
+import { correctedTokens } from '../economics/token-correction.js'
 import { readStatistics } from './statistics.js'
+
+/** Pure gateway classification. Only loss of an established subscription
+ * permits the SDK's bounded carrier retry. A missing baseline is terminal. */
+export function subscriptionEnded(name: string, accepted: boolean): Error {
+  if (!accepted) return new Error(name + '在收到初始状态前结束')
+  return Object.assign(new Error(name + '意外结束'), { code: 'gateway/carrier-lost' })
+}
 
 /** Only a validation or permission refusal proves non-acceptance. The gateway also
  * uses gateway/internal for a lost reply after the host accepted the choice. */
@@ -12,6 +20,20 @@ export function submissionFailure(cause: unknown): string {
   const refused = code === 'gateway/bad-request' || code === 'remote-access/denied'
   const reason = cause instanceof Error ? cause.message : String(cause)
   return (refused ? '操作未提交：' : '操作结果尚未确认：') + reason
+}
+
+// Preserve the strict comparison even when rounding puts either side at 100.00%.
+export function formatDecisionThreshold(comparison: UIFooter['comparison']): string {
+  if (!comparison) return '—'
+  const { benefit, threshold } = comparison
+  if (benefit === null || threshold === null) return '未知'
+  if (threshold === 0) return benefit > 0 ? '已超过' : '未超过'
+  const percentage = (benefit / threshold) * 100
+  if (!Number.isFinite(percentage)) return benefit > threshold ? '已超过' : '未超过'
+  const value = percentage.toFixed(2)
+  const relation =
+    value === '100.00' && benefit !== threshold ? (benefit > threshold ? '>' : '<') : ''
+  return relation + value + '%'
 }
 
 export interface SessionReadSnapshot {
@@ -31,6 +53,7 @@ export type UISubscription =
   | { readonly state: 'unavailable' | 'waiting'; readonly message: string }
   | { readonly state: 'failed'; readonly message: string }
 export type UIFooterView = Omit<UIFooter, 'state'> & {
+  readonly contextTokens?: number
   readonly exhausted?: boolean
   readonly canRequestRollover?: boolean
   readonly state: UIFooter['state'] | 'loading' | 'reconnecting' | 'subscription-error'
@@ -71,6 +94,7 @@ export function readFooter(
       ...('message' in transport ? { message: transport.message } : {}),
     }
   const overview = read.overview
+  const current = overview.quality.current
   const exhausted = overview.quality.firstExhaustion !== null
   const pending = snapshot.errors.find((error) => error.owner === sessionId)
   const retryActive = observed?.retryActive === true
@@ -97,6 +121,15 @@ export function readFooter(
   return {
     owner: sessionId,
     statistics: readStatistics(overview),
+    ...(current === null
+      ? {}
+      : { contextTokens: correctedTokens(current.inputTokens, current.tokenCorrection) }),
+    ...(!read.offline &&
+    (state === 'normal' || state === 'working') &&
+    current?.kind === 'context' &&
+    observed?.comparison?.contextMeasurementActivityId === current.activityId
+      ? { comparison: observed.comparison }
+      : {}),
     stale: false,
     state,
     retryActive,

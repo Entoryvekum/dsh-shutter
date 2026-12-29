@@ -14,7 +14,7 @@ import { readShutterReplacement } from '../src/source/replacement-carrier.js'
 import { createStartupTestContext } from './startup-context.js'
 import { maintenanceKind } from './maintenance-context.js'
 import { readPreparationHints } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { readCommittedView } from './runtime-read-change-fixture.js'
 import { decisionJsonChunks } from './decision-json-fixture.js'
 
@@ -25,11 +25,14 @@ interface Target { readonly id: number; readonly hash: string; readonly represen
 /** A real lower provider. Only its output is controlled; Runtime owns task selection,
  * Native witnesses, durable d/m/a, receipts, accounting and all actual IO lifetimes. */
 export class ForkSessionAdapter extends LlmAdapter {
+  override async resolveModel(provider: string, model: string) {
+    return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+  }
   readonly requests: GenerateOptions[] = []
   readonly maintenanceRequests: GenerateOptions[] = []
   hook: ((request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>) | undefined
   choose: (target: Target) => { representation: 'raw' | 'reduced' | 'minimal' | 'hidden'; retentionLevel: 1 | 2 | 3 | 4 } = target => ({
-    representation: ({ raw: 'reduced', reduced: 'minimal', minimal: 'hidden' } as const)[target.representation], retentionLevel: 2,
+    representation: ({ raw: 'reduced', reduced: 'minimal', minimal: 'hidden' } as const)[target.representation], retentionLevel: target.representation === 'reduced' ? 3 : 2,
   })
   private decisions = 0
   async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -43,7 +46,7 @@ export class ForkSessionAdapter extends LlmAdapter {
         && message.content.some(part => part.type === 'text' && part.text.includes('The following JSON array lists the target blocks')))
       if (instruction === undefined) throw new Error('Real fork Summary lost its actual block hints')
       const hints = readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))
-      const records = hints.flatMap(target => auditFixture(target.id, target.hash, `Actual prepared fork detail ${target.id}`,
+      const records = hints.flatMap(target => summaryRecords(target.id, target.hash, `Actual prepared fork detail ${target.id}`,
         `Actual prepared fork memory ${target.id}`, 0, target.source_units))
       yield { type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } }
     } else if (kind === 'decision') {

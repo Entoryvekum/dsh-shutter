@@ -25,7 +25,7 @@ async function pair() {
   // immutable rule and tiers are installed; the source's group tails are not copied.
   function install(withTiers=true) {
     target.prepare('INSERT INTO activities(activityId,kind) VALUES (?,?)').run(price.activityId,price.kind)
-    target.prepare('INSERT INTO price_adoptions VALUES (?,?,?)').run(price.activityId,price.rule.routeId,price.rule.fixedCost)
+    target.prepare('INSERT INTO price_adoptions VALUES (?,?,?,?)').run(price.activityId,price.rule.routeId,price.rule.fixedCost,price.rule.tokenCorrection??null)
     if(withTiers) for(const tier of price.rule.tiers) target.prepare('INSERT INTO price_tiers VALUES (?,?,?,?,?,?)')
       .run(price.activityId,tier.tierOrdinal,tier.lowerBoundTokens,tier.hitPrice,tier.missPrice,tier.outputPrice)
     projectPriceWaitingGroups(target,price.activityId)

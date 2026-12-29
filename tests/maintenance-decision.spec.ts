@@ -20,9 +20,9 @@ type Fixture=Awaited<ReturnType<typeof maintenanceDecisionFixture>>
 const fixtures:Fixture[]=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const f of fixtures.splice(0))await f.close()})
 async function fixture(options:Parameters<typeof maintenanceDecisionFixture>[0]={}){const f=await maintenanceDecisionFixture(options);fixtures.push(f);return f}
-function choices(f:Fixture,representation:'raw'|'reduced'|'minimal'|'hidden'='hidden'){
+function choices(f:Fixture,representation:'raw'|'reduced'='reduced'){
   return f.original.capture.blocks.map(captured=>({id:captured.block.blockNumber,hash:captured.block.hash!.slice(0,8),representation,
-    ...(representation==='hidden'?{}:{rating:{retentionLevel:2}})}))
+    rating:{retentionLevel:2}}))
 }
 function chunks(values:readonly unknown[],finish:'tool-calls'|'stop'|'max-tokens'='stop'):StreamChunk[]{return[
   {type:'block-end',index:0,block:{type:'text',text:JSON.stringify({decisions:values})}},
@@ -66,14 +66,14 @@ describe('real decision Runner to permanent authorization',()=>{
     const f=await fixture(),requests:GenerateOptions[]=[]
     vi.spyOn(f.adapter,'stream').mockImplementation(async function*(request){
       requests.push(request);const selected=choices(f)
-      yield*chunks(requests.length===1?[selected[0],{...selected[0],representation:'minimal',rating:{retentionLevel:3}},selected[1]]
-        :[{...selected[1],representation:'raw',rating:{retentionLevel:4}},{...selected[0],representation:'minimal',rating:{retentionLevel:3}}])
+      yield*chunks(requests.length===1?[selected[0],{...selected[0],representation:'reduced',rating:{retentionLevel:3}},selected[1]]
+        :[{...selected[1],representation:'raw',rating:{retentionLevel:4}},{...selected[0],representation:'reduced',rating:{retentionLevel:3}}])
     })
     const result=completed(await f.run()),detail=await f.binding.store.readCallDetails({kind:'decision-task',taskStartActivityId:f.task.taskStartActivityId})
     expect(requests).toHaveLength(2);expect(calls(f)[1]!.baseCallStartActivityId).toBe(calls(f)[0]!.startActivityId)
     expect(requests[1]!.messages.some(message=>message.role==='assistant'&&message.content.some(part=>part.type==='tool-call'))).toBe(false)
     expect(requests[1]!.messages.filter(message=>message.role==='user').map(message=>JSON.stringify(message.content)).join('\n')).toContain('appears more than once')
-    expect(detail.decision!.choices).toMatchObject([{blockNumber:1,targetRepresentation:'minimal',retentionLevel:3},{blockNumber:2,targetRepresentation:'hidden',retentionLevel:null}])
+    expect(detail.decision!.choices).toMatchObject([{blockNumber:1,targetRepresentation:'reduced',retentionLevel:3},{blockNumber:2,targetRepresentation:'reduced',retentionLevel:2}])
     expect(result.authorizedBlockNumbers).toEqual([1,2])
     expect(f.handle.agent.session.snapshotEvents().some(event=>event.type==='tool/result')).toBe(false)
   })
@@ -158,7 +158,7 @@ describe('real decision Runner to permanent authorization',()=>{
     vi.spyOn(f.adapter,'stream').mockImplementation(async function*(){yield*chunks([choices(f,'raw')[0],choices(f)[1]])})
     const result=completed(await f.run()),detail=await f.binding.store.readCallDetails({kind:'decision-task',taskStartActivityId:f.task.taskStartActivityId})
     expect(result.authorizedBlockNumbers).toEqual([2])
-    expect(captures.mock.calls[0]![0].choices).toMatchObject([{blockNumber:1,targetRepresentation:'raw'},{blockNumber:2,targetRepresentation:'hidden'}])
+    expect(captures.mock.calls[0]![0].choices).toMatchObject([{blockNumber:1,targetRepresentation:'raw'},{blockNumber:2,targetRepresentation:'reduced'}])
     expect(detail.decision!.uncachedTargets.map(target=>target.blockNumber)).toEqual([2])
     expect(f.sql(db=>db.prepare('SELECT blockNumber FROM authorized_applications ORDER BY blockNumber').all())).toEqual([{blockNumber:2}])
     expect((await f.binding.store.readBlock({number:blockNumber(1)}))!.rating!.retentionLevel).toBe(2)
@@ -268,7 +268,7 @@ describe('real decision Runner to permanent authorization',()=>{
     expect(detail.calls[1]!.baseCallStartActivityId).toBe(detail.calls[0]!.startActivityId)
     expect(detail.calls[1]!.parts).toEqual([]);expect(requests[1]!.messages.some(message=>message.role==='assistant'&&message.content.some(block=>block.type==='tool-call'))).toBe(false)
     expect(detail.calls.every(call=>call.providerBill.status==='known')).toBe(true)
-    expect(detail.decision!.choices).toMatchObject([{targetRepresentation:'hidden'}])
+    expect(detail.decision!.choices).toMatchObject([{targetRepresentation:'reduced'}])
   })
   it.each(['invalid-json','wrong-shape'] as const)('does not fabricate a decision from %s and repairs against the actual response',async broken=>{
     const f=await fixture({count:1}),requests:GenerateOptions[]=[]
@@ -282,7 +282,7 @@ describe('real decision Runner to permanent authorization',()=>{
     expect(result.authorizedBlockNumbers).toEqual([1]);expect(requests).toHaveLength(2)
     expect(calls(f)[1]!.baseCallStartActivityId).toBe(calls(f)[0]!.startActivityId)
     const detail=await f.binding.store.readCallDetails({kind:'decision-task',taskStartActivityId:f.task.taskStartActivityId})
-    expect(detail.decision!.choices).toMatchObject([{targetRepresentation:'hidden'}]);expect(detail.calls[0]!.providerBill.status).toBe('known')
+    expect(detail.decision!.choices).toMatchObject([{targetRepresentation:'reduced'}]);expect(detail.calls[0]!.providerBill.status).toBe('known')
   })
 
   it('uses a genuine late first summary with its original sample rating while preserving old I and old bI',async()=>{
@@ -292,7 +292,7 @@ describe('real decision Runner to permanent authorization',()=>{
     if(task.purpose!=='decision')throw new Error('Actual decision fixture changed its purpose')
     expect(task.targets[0]!.summary.completionActivityId).toBeGreaterThan(f.original.capture.basisActivityId)
     expect(task.targets[0]!.rating.activityId).toBe(task.targets[0]!.sample.ratingActivityId)
-    vi.spyOn(f.adapter,'stream').mockImplementation(async function*(){yield*chunks(choices(f,'minimal'))})
+    vi.spyOn(f.adapter,'stream').mockImplementation(async function*(){yield*chunks(choices(f,'reduced'))})
     const result=completed(await f.run()),detail=await f.binding.store.readCallDetails({kind:'decision-task',taskStartActivityId:f.task.taskStartActivityId})
     expect(result.authorizedBlockNumbers).toEqual([1]);expect(JSON.stringify(f.original)).toBe(before)
     expect(detail.decision!.plan!.basisActivityId).toBe(task.context.basisActivityId)

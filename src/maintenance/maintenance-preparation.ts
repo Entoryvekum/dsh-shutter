@@ -3,7 +3,11 @@ import type { Message, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import { readBlockTag, tagText } from '../source/block-tag.js'
 import type { PreparationPromptTarget } from './preparation-prompt.js'
-import { readPreparationSources, readPreparationExcerpts } from './preparation-source.js'
+import {
+  type ReadWindows,
+  readPreparationSources,
+  readPreparationExcerpts,
+} from './preparation-source.js'
 import { readShutterSourceRanges } from '../source/shutter-context-projection.js'
 import type {
   ShutterContextCapture,
@@ -17,18 +21,19 @@ import type {
 import type { FixedSessionSource } from '../source/session-source-material.js'
 import type { DecisionPromptTarget } from './decision-prompt.js'
 
-/** Pure same-prefix source index for the actual immutable task. SQL supplies complete raw
+/** Read-only same-prefix source index for the actual immutable task. SQL supplies complete raw
  * membership; the public fold/projection supplies current message order and nulls. There is
- * no old Block[], Snapshot or result-time capture, IO or persistent state in this function.
+ * no old Block[], Snapshot or result-time capture, SQL or persistent state in this function.
  * The preceding original tool index is deliberately derived per target: B targets can read
  * O(B*P) prefix positions plus their actual message bytes, not a claimed linear prefix pass. */
-export function readSummaryPreparationTargets(
+export async function readSummaryPreparationTargets(
   task: SummaryTaskPreparation,
   surface: ShutterContextCapture,
   projection: ShutterContextProjection,
   events: readonly SessionEvent[],
   projectedMessages: ReadonlyMap<SessionSeq, Message>,
-): readonly PreparationPromptTarget[] {
+  windows: ReadWindows,
+): Promise<readonly PreparationPromptTarget[]> {
   if (task.rawEnd !== surface.rawEnd || events.length !== task.rawEnd)
     throw new Error('Summary task differs from its original public prefix')
   const ranges = readShutterSourceRanges(
@@ -44,53 +49,55 @@ export function readSummaryPreparationTargets(
     events,
   )
   let previousEnd = -1
-  return Object.freeze(
-    task.targets.map((target, index) => {
-      for (const raw of target.original) {
-        const event = events[raw.seq]
-        if (
-          event === undefined ||
-          event.type !== raw.eventType ||
-          raw.activityId > task.basisActivityId ||
-          canonicalJsonHash(event).hash !== raw.eventHash
-        )
-          throw new Error('Summary original member differs from its immutable SQL identity')
-      }
-      const indices = ranges[index]!.modelMessageIndices
-      const nodes = indices.map((at) => projection.nodes[at]!)
-      const first = nodes[0]
-      const last = nodes.at(-1)
-      const opening = first === undefined ? undefined : readBlockTag(first.message)
-      const closing = last === undefined ? undefined : readBlockTag(last.message)
+  const targets: PreparationPromptTarget[] = []
+  for (const [index, target] of task.targets.entries()) {
+    for (const raw of target.original) {
+      const event = events[raw.seq]
       if (
-        first?.seq !== target.startRaw.seq ||
-        last?.seq !== target.endRaw.seq ||
-        opening?.kind !== 'shutter-block-start' ||
-        closing?.kind !== 'shutter-block-end' ||
-        opening.number !== target.blockNumber ||
-        closing.number !== target.blockNumber ||
-        opening.hash !== target.hash ||
-        closing.hash !== target.hash ||
-        indices[0]! <= previousEnd
+        event === undefined ||
+        event.type !== raw.eventType ||
+        raw.activityId > task.basisActivityId ||
+        canonicalJsonHash(event).hash !== raw.eventHash
       )
-        throw new Error('Summary lost its real ordered tag/source range')
-      previousEnd = indices.at(-1)!
-      const preceding = events
-        .slice(0, target.original[0]!.seq)
-        .filter(isAppendSurfaceEvent)
-        .map((event) => deriveEventMessage(event, projectedMessages))
-        .filter((message): message is Message => message !== null)
-      const messages: readonly RequestMessage[] = nodes.map((node) => node.message)
-      const sources = readPreparationSources(messages, preceding)
-      if (sources.length === 0) throw new Error('Summary source has no actual content units')
-      return Object.freeze({
+        throw new Error('Summary original member differs from its immutable SQL identity')
+    }
+    const indices = ranges[index]!.modelMessageIndices
+    const nodes = indices.map((at) => projection.nodes[at]!)
+    const first = nodes[0]
+    const last = nodes.at(-1)
+    const opening = first === undefined ? undefined : readBlockTag(first.message)
+    const closing = last === undefined ? undefined : readBlockTag(last.message)
+    if (
+      first?.seq !== target.startRaw.seq ||
+      last?.seq !== target.endRaw.seq ||
+      opening?.kind !== 'shutter-block-start' ||
+      closing?.kind !== 'shutter-block-end' ||
+      opening.number !== target.blockNumber ||
+      closing.number !== target.blockNumber ||
+      opening.hash !== target.hash ||
+      closing.hash !== target.hash ||
+      indices[0]! <= previousEnd
+    )
+      throw new Error('Summary lost its real ordered tag/source range')
+    previousEnd = indices.at(-1)!
+    const preceding = events
+      .slice(0, target.original[0]!.seq)
+      .filter(isAppendSurfaceEvent)
+      .map((event) => deriveEventMessage(event, projectedMessages))
+      .filter((message): message is Message => message !== null)
+    const messages: readonly RequestMessage[] = nodes.map((node) => node.message)
+    const sources = await readPreparationSources(messages, preceding, windows)
+    if (sources.length === 0) throw new Error('Summary source has no actual content units')
+    targets.push(
+      Object.freeze({
         number: target.blockNumber,
         hash: target.hash,
         ...readPreparationExcerpts(messages, tagText(opening), tagText(closing)),
         sources,
-      })
-    }),
-  )
+      }),
+    )
+  }
+  return Object.freeze(targets)
 }
 
 /** Pure original-I grammar for a NEW real decision task. No later block/summary/clock is
@@ -164,7 +171,6 @@ export function readDecisionPreparationTargets(
         number: target.blockNumber,
         hash: target.hash,
         representation: sample.sourceRepresentation,
-        rating: Object.freeze({ retentionLevel: target.rating.retentionLevel }),
       })
     }),
   )

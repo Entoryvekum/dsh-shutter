@@ -63,7 +63,7 @@ describe('actual authorized application driver', () => {
   it.each(['fulfilled', 'rejected'] as const)(
     'requires %s public read close proof before before-adoption or replacement',
     async (proof) => {
-      const f = await fixture(['minimal']),
+      const f = await fixture(['reduced']),
         entered = Promise.withResolvers<void>(),
         deliver = Promise.withResolvers<void>()
       const B = new Error('actual application public close rejected')
@@ -157,7 +157,7 @@ describe('actual authorized application driver', () => {
   it.each(['fulfilled', 'mapping-error', 'same-cause'] as const)(
     'joins already issued before Native (%s) and stops new operations without masking an independent failure',
     async (outcome) => {
-      const f = await fixture(['minimal']),
+      const f = await fixture(['reduced']),
         entered = Promise.withResolvers<void>(),
         permit = Promise.withResolvers<void>()
       const stop = new AbortController(),
@@ -217,7 +217,7 @@ describe('actual authorized application driver', () => {
   )
 
   it('finishes an issued receipt then stops before the next target and resumes with the same actual before', async () => {
-    const f = await fixture(['minimal', 'hidden']),
+    const f = await fixture(['reduced', 'reduced']),
       stop = new AbortController()
     const notices = observations(f)
     try {
@@ -283,9 +283,9 @@ describe('actual authorized application driver', () => {
   })
 
   it('keeps the original owner and Native references when a real replacement append reenters and changes its constructor options', async () => {
-    const f = await fixture(['minimal'])
+    const f = await fixture(['reduced'])
     try {
-      const other = await fixture(['minimal'], 'application-options-other')
+      const other = await fixture(['reduced'], 'application-options-other')
       try {
         const append = f.handle.agent.session.append.bind(f.handle.agent.session)
         const otherAccept = vi.spyOn(other.binding.store, 'acceptReplacement'),
@@ -333,7 +333,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('uses one public read for multiple real replacements and atomically publishes the final Native after', async () => {
-    const f = await fixture(['reduced', 'minimal', 'hidden'])
+    const f = await fixture(['minimal', 'hidden', 'minimal'])
     try {
       await duringRequest(f, async (position) => {
         const open = vi.spyOn(f.ctx.sessionPersistence, 'open'),
@@ -370,16 +370,16 @@ describe('actual authorized application driver', () => {
           .filter((event) => readShutterReplacement(event) !== undefined)
         expect(
           replacements.map((event) => readShutterReplacement(event)!.marker.representation),
-        ).toEqual(['reduced', 'minimal', 'hidden'])
+        ).toEqual(['minimal', 'hidden', 'minimal'])
         expect(captured.mock.calls.map(([input]) => Number(input.rawEnd))).toEqual([
           replacements[0]!.seq,
           replacements[2]!.seq,
         ])
-        expect(f.observed).toHaveLength(3)
+        expect(f.observed).toHaveLength(6)
         expect(f.observed.at(-1)).toMatchObject({
           pending: 0,
-          receipts: 3,
-          completed: 1,
+          receipts: 6,
+          completed: 2,
           after: { kind: 'after', controlOverridesJson: null },
         })
         const database = new DatabaseSync(f.paths.databasePath, { readOnly: true })
@@ -401,7 +401,7 @@ describe('actual authorized application driver', () => {
           expect(
             database.prepare('SELECT completedCompressions FROM session_statistics').get()!
               .completedCompressions,
-          ).toBe(1)
+          ).toBe(2)
           expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([])
         } finally {
           database.close()
@@ -425,7 +425,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('uses the actual active request position after step/start and rejects invalid positions before IO', async () => {
-    const f = await fixture(),
+    const f = await fixture(['hidden']),
       applied = Promise.withResolvers<void>()
     try {
       const append = vi.spyOn(f.handle.agent.session, 'append'),
@@ -433,8 +433,8 @@ describe('actual authorized application driver', () => {
         sql = vi.spyOn(f.binding.store, 'readPendingApplications')
       for (const position of [
         { turn: 0, step: 1 },
-        { turn: 2, step: 0 },
-        { turn: 2, step: NaN },
+        { turn: 3, step: 0 },
+        { turn: 3, step: NaN },
       ]) {
         expect(() =>
           f.driver.run(f.intake, f.controls, f.d, position, undefined, undefined),
@@ -446,7 +446,7 @@ describe('actual authorized application driver', () => {
       f.ctx.on('agent/request', async ({ agent, turn, step }, next) => {
         if (agent !== f.handle.agent) return next()
         try {
-          expect({ turn, step }).toEqual({ turn: 2, step: 1 })
+          expect({ turn, step }).toEqual({ turn: 3, step: 1 })
           expect(
             f.events.some(
               (event) =>
@@ -455,7 +455,7 @@ describe('actual authorized application driver', () => {
           ).toBe(true)
           await f.driver.run(f.intake, f.controls, f.d, { turn, step }, undefined, undefined)
           const carrier = f.events.findLast((event) => readShutterReplacement(event) !== undefined)!
-          expect(carrier).toMatchObject({ type: 'system/message', data: { turn: 2, step: 1 } })
+          expect(carrier).toMatchObject({ type: 'system/message', data: { turn: 3, step: 1 } })
           expect(
             f.events.some(
               (event) =>
@@ -479,7 +479,7 @@ describe('actual authorized application driver', () => {
       ])
       await idle
       const carrier = f.events.findLast((event) => readShutterReplacement(event) !== undefined)!,
-        start = f.events.find((event) => event.type === 'step/start' && event.data.turn === 2)!
+        start = f.events.find((event) => event.type === 'step/start' && event.data.turn === 3)!
       expect(carrier.seq).toBeGreaterThan(start.seq)
       expect(f.faults).toEqual([])
       const reader = await f.ctx.sessionPersistence.open(f.handle.agent.id, 'read')
@@ -494,7 +494,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('keeps ordinary raw behind checkpoint/receipt, cancels only the waiter, and measures new history with the original before controls', async () => {
-    const f = await fixture(['reduced', 'minimal']),
+    const f = await fixture(['reduced', 'reduced']),
       checkpointEntered = Promise.withResolvers<void>(),
       checkpointFinish = Promise.withResolvers<void>()
     const started = Promise.withResolvers<void>()
@@ -657,7 +657,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('reopens after real COMMIT_BUSY and accepts the surviving checkpointed carrier without another replacement or before', async () => {
-    const f = await fixture(['minimal']),
+    const f = await fixture(['reduced']),
       entered = Promise.withResolvers<void>(),
       permit = Promise.withResolvers<void>()
     const holder = new DatabaseSync(f.paths.databasePath, { readOnly: true })
@@ -785,7 +785,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('uses one already read durable prefix for carrier/ordinary/carrier after a real partial receipt, without changing before or appending again', async () => {
-    const f = await fixture(['minimal', 'reduced', 'minimal']),
+    const f = await fixture(['reduced', 'reduced', 'reduced']),
       draining = Promise.withResolvers<Promise<unknown>>()
     let actual: Promise<unknown> | undefined
     try {
@@ -887,7 +887,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('rejects a durable marked replacement without its real adopted before before Native or another append', async () => {
-    const f = await fixture(['minimal'])
+    const f = await fixture(['reduced'])
     try {
       const pending = (await f.binding.store.readPendingApplications({ decisionActivityId: f.d }))
         .applications[0]!
@@ -902,8 +902,8 @@ describe('actual authorized application driver', () => {
       const message = buildReplacementCarrier({
         decisionKey: pending.decisionKey,
         ownerSessionId: f.handle.agent.id,
-        choice: { ...target.choice, targetRepresentation: 'minimal' },
-        text: prepared.minimal,
+        choice: { ...target.choice, targetRepresentation: 'reduced' },
+        text: prepared.reduced,
       })
       if (message.role !== 'user') throw new Error('Visible actual carrier required')
       const carrier = f.handle.agent.session.append('user/message', message, {
@@ -950,7 +950,7 @@ describe('actual authorized application driver', () => {
   })
 
   it('drains the issued checkpoint/partial receipt when closing and leaves the next target on the same adopted before', async () => {
-    const f = await fixture(['reduced', 'minimal']),
+    const f = await fixture(['reduced', 'reduced']),
       entered = Promise.withResolvers<void>(),
       permit = Promise.withResolvers<void>()
     let actual: Promise<unknown> | undefined, draining: Promise<unknown> | undefined

@@ -57,7 +57,7 @@ describe('managed request proof tool source contract', () => {
       const call = f.assistant([{ type: 'reasoning', text: 'actual first-block source '.repeat(2000) },
         { type: 'tool-call', id, name: 'component-tool', arguments: '{}' }])
       const history = f.meter.countRange([call.data.message]), tokens = await history; await history.actual
-      expect(tokens).toBeGreaterThan(4_000)
+      expect(tokens).toBeGreaterThan(6_000)
       const end = f.ordinary(f.session.append('user/message', createBlockEnd(readBlockTag(start)!), { surfaceOp: 'append' }))
       sealBlock(f.db, { blockNumber: blockNumber(1), endEvent: end,
         history: { tokens, anchorStartSeq: rawSeq(0), conversionBoundarySeq: rawCut(end.seq + 1), anchorOffset: 0 } })

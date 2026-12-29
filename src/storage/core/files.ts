@@ -630,3 +630,22 @@ export function completeRecoveryHandoff(
     await work.remove('recovery', 'main', recovery.identity)
   })
 }
+
+/** Called only for the confirmed members of workspace/session-deleted. Observe
+ * both roles first. Each removal verifies its inode and syncs the directory.
+ * A duplicate notification can safely finish an interrupted set of unlinks. */
+export function removeDeletedSessionFiles(guard: HeldTargetGuard): FileResource<void> {
+  return new FileWork<void>(guard, guardPaths(guard), async (work) => {
+    const observed = await work.observe()
+    const roles = ['database', 'recovery'] as const
+    for (const role of roles)
+      for (const part of parts)
+        if (observed[role][part].kind === 'alien') throw new Error(`Alien session ${role} ${part}`)
+    for (const role of roles) {
+      for (const part of ['journal', 'wal', 'shm', 'main'] as const) {
+        const file = observed[role][part]
+        if (file.kind === 'regular') await work.remove(role, part, file.identity)
+      }
+    }
+  })
+}

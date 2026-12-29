@@ -18,7 +18,7 @@ describe('original-history raw source constraint and ordered anchor',()=>{
       const sameCut=activity('foreground-history-measurement');db.prepare('INSERT INTO foreground_history_measurements VALUES (?,?,79,0,2,-1)').run(sameCut,second)
       expect(db.prepare(SESSION_READS.historyAnchor).get()!.activityId).toBe(sameCut)
       db.exec("INSERT INTO routes VALUES (1,'provider','model')")
-      const price=activity('price-adoption');db.prepare('INSERT INTO price_adoptions VALUES (?,1,1)').run(price);db.prepare('INSERT INTO price_tiers VALUES (?,0,0,0.1,0.2,0.3)').run(price)
+      const price=activity('price-adoption');db.prepare('INSERT INTO price_adoptions VALUES (?,1,1,NULL)').run(price);db.prepare('INSERT INTO price_tiers VALUES (?,0,0,0.1,0.2,0.3)').run(price)
       const start=activity('foreground-request-start');db.prepare("INSERT INTO foreground_requests(startActivityId,routeId,inputBasisActivityId,generationOptionsJson) VALUES (?,1,?,'{}')").run(start,sameCut)
       const end=activity('foreground-request-end',start);db.prepare("UPDATE foreground_requests SET endActivityId=?,endKind='abandoned',endPullObserved=1 WHERE startActivityId=?").run(end,start)
       db.exec('BEGIN IMMEDIATE')

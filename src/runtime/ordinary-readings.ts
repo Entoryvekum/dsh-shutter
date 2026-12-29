@@ -3,7 +3,8 @@ import {
   restorePrefixRequestControls,
 } from '../call/call-input-reconstruction.js'
 import type { CallInputMaterial } from '../call/call-input-reconstruction.js'
-import { nativeRequestControls } from '../call/request-controls.js'
+import { correctedDelta } from '../economics/token-correction.js'
+import { parseRequestControlOverrides, nativeRequestControls } from '../call/request-controls.js'
 import { sampleVolumeTokens } from '../economics/volume.js'
 import {
   measureFixedBlockReadings,
@@ -110,6 +111,9 @@ export class RuntimeOrdinaryReadings {
     )
     if (accepted.contextMeasurementActivityId !== context.activityId)
       throw new Error('Recovery volume changed its historical input')
-    return sampleVolumeTokens(accepted.samples[0]!)
+    return correctedDelta(
+      sampleVolumeTokens(accepted.samples[0]!),
+      parseRequestControlOverrides(controlOverrides)?.tokenCorrection,
+    )
   }
 }

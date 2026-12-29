@@ -1,3 +1,4 @@
+import { correctedDelta } from '../economics/token-correction.js'
 import { checkpointForLevel } from '../economics/retention-lifetime.js'
 import type { BlockPage, CurrentBlock } from '../storage/maintenance/block-types.js'
 import type { HistoryAnchorReference } from '../storage/core/source-types.js'
@@ -44,6 +45,7 @@ export interface StatusBlock {
 export function projectBlockLifecycle(
   block: CurrentBlock,
   history: HistoryAnchorReference | null,
+  correction?: number,
 ): StatusLifecycle | undefined {
   if (block.rating === null || history === null) return undefined
   const rated = block.rating.ratedAtTokens
@@ -52,7 +54,7 @@ export function projectBlockLifecycle(
   if (!Number.isSafeInteger(rated) || rated < 0 || !Number.isSafeInteger(current) || current < 0)
     throw new Error('Invalid original lifecycle clock')
   const threshold = checkpointForLevel(level)
-  const left = BigInt(threshold) - (BigInt(current) - BigInt(rated))
+  const left = BigInt(threshold) - BigInt(correctedDelta(current - rated, correction))
   const remainingRatio =
     threshold === 0 || left <= 0n ? 0 : left >= BigInt(threshold) ? 1 : Number(left) / threshold
   return Object.freeze({ level, remainingRatio, expired: block.expiryActivityId !== null })
@@ -67,6 +69,7 @@ function difference(left: number, hidden: number): number {
 export function projectStatusBlock(
   block: CurrentBlock,
   history: HistoryAnchorReference | null,
+  correction?: number,
 ): StatusBlock {
   const raw = block.sample
   const full =
@@ -86,7 +89,7 @@ export function projectStatusBlock(
     number: block.blockNumber,
     prepared: block.summary !== null,
     representation: block.representation,
-    lifecycle: projectBlockLifecycle(block, history),
+    lifecycle: projectBlockLifecycle(block, history, correction),
     rawTokens: raw === null ? undefined : difference(raw.rawContextTokens, raw.hiddenContextTokens),
     reducedTokens:
       full === null ? undefined : difference(full.reducedContextTokens!, full.hiddenContextTokens),

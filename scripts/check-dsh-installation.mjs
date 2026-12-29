@@ -119,7 +119,7 @@ try {
       '@deepseek-ai/dsh-session-projection':
         packageJson.devDependencies['@deepseek-ai/dsh-session-projection'],
       '@deepseek-ai/dsh-scope': packageJson.devDependencies['@deepseek-ai/dsh-scope'],
-      '@deepseek-ai/dsh-brand': '0.3.0-rc.3',
+      '@deepseek-ai/dsh-brand': '0.4.0-rc.1',
       'dsh-shutter': `file:${artifact}`,
     }
     // These are actual Loader/test-host services, not obsolete Shutter storage peers.
@@ -137,7 +137,7 @@ try {
       'dsh-session-format-v3-to-v4',
     ]) {
       const key = `@deepseek-ai/${name}`
-      dependencies[key] = '0.3.0-rc.3'
+      dependencies[key] = '0.4.0-rc.1'
       assert.equal(lock.packages[`node_modules/${key}`].version, dependencies[key])
     }
     const host = {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { correctedTokens } from './token-correction.js'
 
 /** Context lengths use decimal tokens, independently of the foreground age clock. */
 export const ContextQualityPolicySchema = z
@@ -79,4 +80,9 @@ export function readQualityCorrection(
   if (!Number.isFinite(HQuality))
     throw new RangeError('Context quality correction exceeds the finite cost range')
   return Object.freeze({ kind: 'finite', relativeSuccess: quality.relativeSuccess, HQuality })
+}
+
+/** Pure business endpoint test; raw local quantities remain immutable. */
+export function isContextExhausted(tokens: number, tokenCorrection?: number): boolean {
+  return readContextQuality(correctedTokens(tokens, tokenCorrection)).kind === 'exhausted'
 }

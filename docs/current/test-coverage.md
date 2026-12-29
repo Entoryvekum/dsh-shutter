@@ -4,6 +4,8 @@
 
 表中写的是要验证的结果。右栏列出已有证据及还需补齐的组合，不能凭同一行有用例就推断整行通过。文件名相对 `tests/`，省略 `.spec.ts`。页面指 [Chromium 场景](../../tests/browser/web.test.mjs)，宿主指真实 Loader。业务含义以[生效边界](boundaries.md)及其所指设计为准。
 
+0.4 宿主接入由 `flows/subagent-fork` 交叉验证普通和受管父会话在第一步及后续委派、子会话重开、建库前中断、前缀不一致、工作后丢库及父子级联删除。页面另从标准预设实际委派任务并核对子代理模型输入、子库和父对话续跑。`flows/session-deletion` 和 `flows/web-session` 检查归档、删除被拒、真实删除、重名重建和网页分支的关闭权。`flows/compaction-ownership` 另验证调低输出上限后的原生恢复只作用于普通会话。
+
 ## 1. 会话状态与用户操作
 
 | 操作前 | 发送与后续请求 | 手动压缩与 `/compact` | 应答或恢复 | 观察位置与缺口 |
@@ -22,12 +24,19 @@
 
 ## 2. 执行中的操作与交错
 
+长工具返回的摘要由 `flows/conversation` 从真实工具执行跟到下一次前台请求。40 个长短不同的中英文段落各自都能放进一个单元，相邻两段合起来都超限。以段落原文逐项核对摘要请求中的连续编号和首尾摘录，再检查摘要入库和后续对话。`preparation-source` 另验错开一个字节的 Unicode 输入及 512、513 token 边界。Rust 单测用预先指定的字符位置核对分隔符优先级。
+
 | 正在发生的工作 | 继续聊天或变更选择 | 取消、失败或迟到结果 | 证据与缺口 |
 | --- | --- | --- | --- |
 | 前台流式生成或工具执行 | 手动操作不能打断当前流。核对工具结果、下一请求和各步费用 | 停止后区分未发调用和已发调用，检查邻接会话 | manual-rollover-session、flows/conversation。前台PTC真实执行。页面在回复半途刷新，核对前后两轮实际输入和结算 |
 | 后台准备 | 正常请求可使用更早已准备块。手动请求等同一后台工作 | 取消前台等待不抹去独立成果，固定输入后完成的新摘要留给后续请求 | flows/preparation-queue 验证后台积压时分批、保留入队时的模型、空闲接续和小尾批。flows/maintenance-adoption、background-preparation-session。第二批摘要在本轮发出后、计划测量后、缓存比较后完成，另测采用前取消。核对两批决策目标及后续两轮实际输入。maintenance-resume-ownership 另验并发摘要改变最终缓存参考后，本轮不重复决策，下一轮重新判断 |
+| 决策表示与评级 | 核对提示词选项表和 JSON 示例，独立检查 12 种源与目标组合，首轮和补交均不带原评级。初次 raw 可取 L0 | raw 跳级或评级过低只补交被拒块，核对存储拒绝无副作用、授权、替换、重开及 reduced 直接隐藏 | decision-prompt、storage/decisions、storage/applications-receipts、flows/maintenance |
+| 摘要原文与输出 | 核对分词边界、工具来源和模型收到的完整提示词，按三条记录重放结果 | 编号异常仅监测，缺正文补交，跨块重复整批重做，重开后核对两档正文 | preparation-source、preparation-records、batch-preparation-session、flows/maintenance |
 | 摘要续写、补交与决策 | 任务内沿用原选择，显式恢复按新选择。观察下一次普通发送 | 区分补齐、毫无进展、先有进展再重复、循环改写和取消。核对真实次数和已接受成果 | flows/maintenance、flows/maintenance-model-boundary。每任务最多8轮，网络重试按请求独立计数 |
 | 工具与图片变化 | 对照原版宿主，切回合法选择再连续发送、重开 | 区分宿主先拒绝、插件单次拒绝、共享进程故障。检查同宿主另一个会话 | flows/conversation、attachment-session、flows/host-projections。图片超预算后核对重试与原图计量、重开、摘要和实际压缩 |
+| 模型窗口 | 首次输入缺窗口或不足一百万时明确提示，普通会话保留原生压缩。恰好一百万可纳管 | 受管会话切到不合格模型时不发维护或前台调用，切回后可用。重开不追溯接管 | flows/model-context-window、flows/compaction-ownership、dsh-configured-lifecycle、页面 |
+| 计量修正 | 核对封块门槛（修正后 6,000 不封、6,001 封），分别核对计龄、分批、分档和两套费用 | 改系数后旧调用按原价结算，重开和 Fork 核对历史耗尽与费用 | flows/corrected-lifecycle、flows/billing、flows/economic-tier-decision、flows/economic-tier-fork、token-quality-session、storage/token-correction、economics/cache |
+| 底栏本地上下文与压缩阈值 | 从实际输入计量和历史等待贡献核对修正后的长度、预检比例和严格比较边界 | 结算不改当次比较，重开不借用旧观察，压缩完成后显示 after 长度 | browser/web、footer-ui、flows/economic-waiting、token-quality-session |
 | 推理设置变化 | 依次选 high、extended、high、high，四轮都应成功。核对前台和维护调用收到原档位，本地按预期档位编码 | 改配置后重开、Fork、补算并比较新旧输入前缀，旧调用仍用原计量档位。映射目标无效时插件加载失败 | [flows/reasoning-effort](../../tests/flows/reasoning-effort.spec.ts)、request-controls、config-storage-root。覆盖无配置、供应商优先、按档位回退到模型配置、覆盖内置档位、显式 none 和省略。用指定目标档位独立编码对照 |
 | 两会话共用原生计量进程 | 坏输入被拒，一名排队者取消，另一名完成，两者随后正常发送 | 进程退出时核对正在执行和排队的调用、普通会话及重载后的账单 | flows/shared-meter。重复调用 ID 由真实计量入口注入，DSH 自身会先拒绝。强杀只在 Linux 运行 |
 | 接入、热卸载和重新挂载 | 首次输入与重新挂载分别验证，已有原文不重记 | 旧实例结果不能覆盖同 ID 新实例。未释放的目标不能被抢占 | hot-attachment、dsh-configured-lifecycle、session-target-factory、flows/compaction-ownership。Loader 先后挂载原生压缩，核对同一宿主普通与受管会话的压力响应及卸载行为。页面在同一 Web 预设下对照两类会话的模型输入。直接挂载有独立复现 |
@@ -64,9 +73,9 @@
 | 降级改选、经济拒绝和跨档 | 分开验证非正净缩减和正净缩减但未达阈值。逐笔重算等待、质量和分档，核对后续真实请求与账单 | flows/economic-tier-decision、flows/economic-waiting、flows/economic-tier-fork、token-quality-session、economics/trajectory。覆盖缺价时正负抵消与改选、前缀改变后首次跨档与分支再次上跨、未分类结算阻断、经济拒绝后重开与再次决策、成功率数值斜率和随机历史重算 |
 | 原生上下文注入 | 核对块结束与后继开始标签、原用户消息身份、自动折叠和展开正文 | initial-tag-session、页面。用管理库中的块号和完整哈希对照模型请求及页面详情 |
 | 维护任务跨聊天步骤 | 摘要先落库，正文结束后在同轮下一步显示，重开位置一致。决策全保留或整批压缩均只显示一行，展开后可见原决定。覆盖来源移出窗口、回执进入窗口、同序号跨会话隔离 | 页面、storage/summary-task-reads、storage/decision-task-reads、ui-loaded-range |
-| 详情已展开或仍在加载 | 前台推进保留选择和正文，实际换源撤销。分页失败保留已加载内容 | flows/ui、页面。决策重试后展开完成行，按同一决策编号核对五项金额和状态。金额计算另行对拍 |
+| 详情已展开或仍在加载 | 前台推进保留选择和正文，实际换源撤销。分页失败保留已加载内容 | flows/ui、页面。决策重试后展开完成行，按同一决策编号核对五项金额和状态。失败调用缺少用量时，从其余调用的原始用量独立核对本地小计和摘要费用占比。金额计算另行对拍 |
 | 已接受操作但 HTTP 回执丢失 | 推送到达前显示尚未确认。放行后核对真实开关选择或唯一静默指令，再完成一次前台请求 | 页面。另验过期应答明确拒绝且不能改变已提交的静默 |
-| 断网、刷新、跨标签 | 断开后产生新变化，核对新订阅收到的内容。不能因此同意、重复或吞掉操作 | ui-websocket、页面。覆盖待答刷新、同会话多标签应答、不同会话同时待答与正常发送 |
+| 断网、刷新、跨标签 | 分别结束单条订阅和断开整个连接，核对旧详情撤回及重订阅收到的新内容。不能因此同意、重复或吞掉操作 | ui-websocket、页面。覆盖待答刷新、同会话多标签应答、不同会话同时待答与正常发送 |
 | 隐藏后检索 | 从模型请求区分自动带回原文与主动取回摘录，另核对归档原文及当前表示 | retrieval-lifecycle、页面。flows/conversation另测前台PTC执行、封块、摘要、降到reduced后再通过PTC检索 |
 
 ## 5. 跨状态的连续操作

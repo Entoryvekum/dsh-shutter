@@ -55,9 +55,9 @@ async function wholeSource() {
   const opaque=f.unassociated(false)
   const completed=f.complete(),d=completed.d,before=adoptBefore(f.db,f.reading(d)).acceptance,source=readPendingApplications(f.db,{decisionActivityId:d}).applications[0]!,target=source.targets[0]!
   const sources=f.session.surface.nodes.slice(0,f.session.surface.nodes.findIndex(seq=>Number(seq)===target.original.at(-1)!.seq)+1)
-  const message=buildReplacementCarrier({decisionKey:source.decisionKey,ownerSessionId:f.paths.sessionId,choice:{blockNumber:1,hash:target.choice.hash,targetRepresentation:'hidden'},text:null})
-  if(message.role!=='system') throw new Error('Expected actual hidden carrier')
-  const event=f.session.append('system/message',{turn:1,step:1,message},{surfaceOp:{op:'replace',startSeq:sources[0]!,endSeq:sources.at(-1)!},sourceEventSeqs:sources})
+  const message=buildReplacementCarrier({decisionKey:source.decisionKey,ownerSessionId:f.paths.sessionId,choice:{blockNumber:1,hash:target.choice.hash,targetRepresentation:'reduced'},text:'reduced'})
+  if(message.role!=='user') throw new Error('Expected actual reduced carrier')
+  const event=f.session.append('user/message',message,{surfaceOp:{op:'replace',startSeq:sources[0]!,endSeq:sources.at(-1)!},sourceEventSeqs:sources})
   const receipt=acceptReplacement(f.db,{decisionActivityId:d,blockNumber:target.choice.blockNumber,event,after:{beforeMeasurementActivityId:before.measurementActivityId,rawEnd:rawCut(event.seq+1),inputTokens:80,history:{measurementActivityId:source.before!.measurement.foregroundHistoryMeasurementActivityId}}}).acceptance
   // Source-kind counterparts only: the real instruction acceptance owner lives in the
   // worker command. These rows isolate kind/reason/resume-parent decoding, not response IO.

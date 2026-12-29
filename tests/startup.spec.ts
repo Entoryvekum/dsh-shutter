@@ -12,7 +12,7 @@ const route = { provider: 'startup-test', model: 'fixed' }
 const input = (text = 'first genuine startup input') => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
 
 describe('startup through the actual public DSH source and ownership', () => {
-  it('holds its creation through fixed B and notification tail while registering the first input synchronously and leaving another session usable', async () => {
+  it('holds its creation through fixed B and notification tail while fixing the first input synchronously and leaving another session usable', async () => {
     const f = await lifecycleFixture('startup-fixed-B'), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
     const id = SessionId('startup-fixed-prefix'), observed: SessionEvent[] = []
     let target: Agent | undefined, running: Promise<unknown> | undefined, prefix: readonly SessionEvent[] = [], closed = 0
@@ -35,10 +35,11 @@ describe('startup through the actual public DSH source and ownership', () => {
       await expect(f.ctx.shutter.readOverview(id)).rejects.toMatchObject({ code: 'SESSION_SOURCE_NOT_READY' })
       expect(await readStorageRoot(f.storageRoot)).toBeUndefined()
       // These are genuine Agent/Session notifications after B, not replayed subscription
-      // events or a replacement read. The real first inbox installs tools before IO resumes.
+      // events or a replacement read. The inbox pins intent, but the source and model must
+      // qualify before the host may expose tools or capture its first declaration set.
       target!.model.select({ ...route, model: 'metadata-during-fixed-read' }); target!.model.select(route)
       target!.followup(input())
-      expect(f.ctx.tools.getAll(target!).map(tool => tool.name)).toEqual(expect.arrayContaining(['fetch_block', 'search_block']))
+      expect(f.ctx.tools.getAll(target!).map(tool => tool.name)).not.toContain('fetch_block')
       expect(f.ctx.shutter.readAdmissionStatus(target!.session)).toEqual({ kind: 'enrolling' })
       const other = (await f.ctx.agents.create({ sessionId: SessionId('independent-startup'), agentOptions: route })).agent
       other.followup(input('the other actual session remains usable')); await other.whenIdle()
@@ -49,6 +50,8 @@ describe('startup through the actual public DSH source and ownership', () => {
       await f.settleForeground(target!)
       expect(closed).toBe(1)
       expect(f.adapter.requests.filter(request => request.sessionId === id)).toHaveLength(1)
+      expect(f.adapter.requests.find(request => request.sessionId === id)!.tools?.map(tool => tool.name))
+        .toEqual(expect.arrayContaining(['fetch_block', 'search_block']))
       expect(opening.mock.calls.filter(args => args[0] === id && args[1] === 'read')).toHaveLength(2) // Empty probe, then serialized real enrollment.
       const current = await lifecyclePrefix(f, target!)
       expect(current.slice(0, prefix.length)).toEqual(prefix)

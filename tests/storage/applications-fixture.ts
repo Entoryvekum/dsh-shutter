@@ -6,7 +6,8 @@ import { canonicalJsonHash } from '../../src/storage/core/canonical-json.js'
 import { adoptAfterQualityBaseline } from '../../src/storage/maintenance/application-quality.js'
 import { WaitingChanges } from '../../src/storage/accounting/waiting.js'
 import { transaction } from '../../src/storage/core/sql-domain.js'
-import { activityId, rawCut } from '../../src/storage/primitives.js'
+import { acceptPrecheck } from '../../src/storage/maintenance/precheck.js'
+import { activityId, rawCut, rawSeq } from '../../src/storage/primitives.js'
 import type { AdoptBefore, ApplicationTarget, CompleteDecision, DecisionChoice, DecisionEconomicSources } from '../../src/storage/maintenance/maintenance-types.js'
 
 /** Domain evidence counterpart: real D acceptance receives controlled Native readings.
@@ -29,6 +30,24 @@ export async function applicationsFixture(options:Parameters<typeof decisionEcon
     return {task,source,input,result,d:result.acceptance.decisionActivityId}
   }
   function complete(choices?:readonly DecisionChoice[]) {return completeTask(f.task(undefined,undefined,undefined,true),choices)}
+  // A second decision uses the real first receipts and a new, controlled original-history reading.
+  function reducedTask(targets = f.input.targets) {
+    f.user('later original advances the retained L2 lifetime')
+    const fixed = captureContext(f.db, { rawEnd: rawCut(f.session.seq), blockNumbers: [] })
+    const measured = acceptPrecheck(f.db, {
+      context: { dependsOnActivityId: fixed.dependsOnActivityId!, basisActivityId: fixed.basisActivityId, inputTokens: 300, controlOverrides: null },
+      history: { dependsOnActivityId: fixed.dependsOnActivityId!, reading: { tokens: 60000, anchorStartSeq: rawSeq(0), conversionBoundarySeq: rawCut(f.session.seq), anchorOffset: 0 } },
+      blocks: targets.map(({ blockNumber }) => ({
+        blockNumber, sourceRepresentation: 'reduced',
+        ratingActivityId: activityId(Number(f.db.prepare('SELECT currentRatingActivityId FROM blocks WHERE number=?').get(blockNumber)!.currentRatingActivityId)),
+        rawContextTokens: 350, reducedContextTokens: 300, minimalContextTokens: 100, hiddenContextTokens: 50, prefixContextTokens: 10,
+      })),
+    }).acceptance
+    const task = f.task(measured.contextMeasurementActivityId, measured.samples.map(sample => ({
+      blockNumber: sample.blockNumber, measurementActivityId: sample.activityId,
+    })), undefined, true)
+    return { task, history: { measurementActivityId: measured.foregroundHistoryMeasurementActivityId } }
+  }
   function renew() {
     const task=f.task(undefined,undefined,undefined,true),choices=task.choices.map(choice=>({...choice,targetRepresentation:'raw' as const,retentionLevel:2 as const}))
     return completeDecision(f.db,{taskStartActivityId:task.started.taskStartActivityId,callEndActivityId:task.end.endActivityId,choices,lowerTolerance:0.1,plan:null,economics:null}).acceptance.decisionActivityId
@@ -67,5 +86,5 @@ export async function applicationsFixture(options:Parameters<typeof decisionEcon
       return id
     })
   }
-  return {...f,complete,completeTask,renew,reading,partial}
+  return {...f,complete,completeTask,reducedTask,renew,reading,partial}
 }

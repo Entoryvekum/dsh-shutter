@@ -64,8 +64,8 @@ export async function force(page) {
 
 // Each case owns a fresh DSH profile, browser and adapter. Only the restart
 // under test reuses the profile. The browser never receives a synthesized RPC.
-export async function fixture(t, { routeMux, priced, contextWindow } = {}) {
-  const home = await webHome({ priced, contextWindow })
+export async function fixture(t, { routeMux, priced, contextWindow, pressureTokens, fixedCost, tokenCorrection } = {}) {
+  const home = await webHome({ priced, contextWindow, pressureTokens, fixedCost, tokenCorrection })
   let browser, server, context
   const observations = []
   const hostErrors = []
@@ -167,7 +167,10 @@ export async function fixture(t, { routeMux, priced, contextWindow } = {}) {
     release: (marker) => writeFile(join(home.directory, 'release-' + marker), ''),
     async workspace() {
       const storage = JSON.parse(await readFile(join(home.root, 'storages/workspace.json'), 'utf8'))
-      return Object.values(storage.tables.workspaces).find((w) => w.path === home.workspace)
+      const { workspaces, environments } = storage.tables
+      return Object.values(workspaces).find(
+        (w) => environments[w.defaultEnvironmentId].resources[0].path === home.workspace,
+      )
     },
     async databases() {
       const names = await readdir(join(home.root, 'shutter')).catch((e) => {

@@ -46,6 +46,22 @@ describe('fixed-source cache costs', () => {
     expect(got.targets[0]!.classification).toBe('cached')
   })
 
+  it('converts the price premium once while preserving raw prefix geometry and the fixed fee', () => {
+    const corrected = price({ tokenCorrection: 1.25, tiers: [
+      { tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 1, missPrice: 2, outputPrice: 3 },
+      { tierOrdinal: 1, lowerBoundTokens: 1125, hitPrice: 1, missPrice: 4, outputPrice: 3 },
+    ] })
+    // 900 * 1.25 is exactly tier 1. Only 51 raw tokens need rebuilding;
+    // the full block starts after the hit prefix and saves 101 raw tokens.
+    const result = readCacheEconomics(fixed({
+      targets: [nextTarget(1, 101, 200, 301)],
+      routes: [route({ price: corrected, alternatives: [reference(151)] })],
+    }))
+    expect(result.routes[0]).toMatchObject({ postTierOrdinal: 1, rebuildTokens: 51, sharedPrefixTokens: 151 })
+    expect(result.Kcache.amount).toBe(7 + 51 * 1.25 * 3)
+    expect(result.Bnow.amount).toBe(101 * 1.25 * 3)
+  })
+
   it('anchors to actual source order rather than block number, and preserves a signed empty rebuild budget', () => {
     const first = nextTarget(2, 100, 100, 200), later = nextTarget(1, 100, 300, 400)
     const firstWithShortBudget = { ...first, sample: { ...first.sample, prefixContextTokens: 950 } }

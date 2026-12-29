@@ -7,10 +7,10 @@ import type { FetchBlockResult, SearchBlockResult } from '../src/retrieval/archi
 import { forkSessionFixture } from './fork-session-fixture.js'
 import { maintenanceKind } from './maintenance-context.js'
 import { readPreparationHints } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { executeTool } from './tool-fixture.js'
 
-export const archiveEvidence = (word: string) => `前😀 ${word} observed value=17; proposed explanation remains unverified. 后😀\n${' source detail'.repeat(2300)}`
+export const archiveEvidence = (word: string) => `前😀 ${word} observed value=17; proposed explanation remains unverified. 后😀\n${' source detail'.repeat(3300)}`
 export const archiveSummary = (id: number, kind: 'reduced' | 'minimal') => kind === 'reduced'
   ? `Detailed account for block ${id}. Observations and proposed explanations remain distinct. `.repeat(8)
   : `Memory of block ${id}: observed evidence, with an explanation still unverified.`
@@ -22,7 +22,7 @@ function summaryReply(request: GenerateOptions): readonly StreamChunk[] | undefi
     && part.text.includes('The following JSON array lists the target blocks')))
   if (instruction === undefined) throw new Error('Actual archive Summary lost its source hints')
   const hints = readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))
-  const records = hints.flatMap(target => auditFixture(target.id, target.hash, archiveSummary(target.id, 'reduced'), archiveSummary(target.id, 'minimal'), 0, target.source_units))
+  const records = hints.flatMap(target => summaryRecords(target.id, target.hash, archiveSummary(target.id, 'reduced'), archiveSummary(target.id, 'minimal'), 0, target.source_units))
   return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
     { type: 'usage', usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
 }
@@ -32,7 +32,6 @@ function summaryReply(request: GenerateOptions): readonly StreamChunk[] | undefi
 export async function archiveSessionFixture(name: string, options: Parameters<typeof forkSessionFixture>[1] = {}) {
   const f = await forkSessionFixture(name, options)
   f.adapter.hook = async request => summaryReply(request)
-  f.adapter.choose = target => ({ representation: ({ raw: 'reduced', reduced: 'minimal', minimal: 'hidden' } as const)[target.representation], retentionLevel: 1 })
   return { ...f,
     async seedArchive() {
       await f.generate(archiveEvidence('amberneedle')); await f.generate(archiveEvidence('cobaltneedle')); await f.generate('Continue the current task.')
@@ -51,7 +50,11 @@ export async function archiveSessionFixture(name: string, options: Parameters<ty
     async replace(target = f.agent) {
       const first = (await f.blocks(target)).filter(block => block.sealActivityId !== null).slice(0, 2)
       if (first.some(block => block.rating !== null && block.rating.retentionLevel > 0 && block.expiryActivityId === null)) {
-        await f.generate('actual original progression for archive L1 expiry '.repeat(1100), target)
+        const level = Math.max(...first.map(block => block.rating?.retentionLevel ?? 0))
+        // Advance the real history clock beyond L1, L2 or L3 before asking for the next downgrade.
+        const tokens = [0, 4500, 33000, 129000][level]
+        if (!tokens) throw new Error('Unexpected archive retention level')
+        await f.generate(' progress'.repeat(tokens), target)
       }
       f.ctx.shutter.requestRollover(target.session); await f.generate('Continue after the requested archive compression.', target)
     },

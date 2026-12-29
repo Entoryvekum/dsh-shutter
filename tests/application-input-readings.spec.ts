@@ -19,6 +19,7 @@ import { ContextMeter } from '../src/measurement/context-meter.js'
 import { createRequestControlOverrides, nativeRequestControls } from '../src/call/request-controls.js'
 import { buildReplacementCarrier } from '../src/source/replacement-carrier.js'
 import { canonicalJsonHash } from '../src/storage/core/canonical-json.js'
+import { readPayloads } from '../src/storage/accounting/payloads.js'
 import { adoptBefore, readPendingApplications } from '../src/storage/maintenance/applications.js'
 import { activityBasis, activityId, blockNumber, rawCut, rawSeq } from '../src/storage/primitives.js'
 import type { AdoptedBeforeSource } from '../src/storage/maintenance/maintenance-types.js'
@@ -206,8 +207,8 @@ describe('real application range and last-after Native production', () => {
     } finally { count.mockRestore() }
   })
 
-  it('counts the last real carrier absent from SQL using the original actual SQL before adoption', async () => {
-    const f = await applicationsFixture()
+  it('counts the final reduced carrier before its SQL receipt using the adopted before reading', async () => {
+    const f = await applicationsFixture({ count: 1 })
     try {
       const d = f.complete().d, pending = readPendingApplications(f.db, { decisionActivityId: d }), target = pending.applications[0]!.targets[0]!
       const capture = { firstManagedRawBoundary: rawCut(0) }
@@ -218,9 +219,15 @@ describe('real application range and last-after Native production', () => {
       const accepted = adoptBefore(f.db, f.reading(d, tokens)), before = readPendingApplications(f.db, { decisionActivityId: d }).applications[0]!.before!
       expect(before.measurement.activityId).toBe(accepted.acceptance.measurementActivityId)
       const range = readApplicationTargetRange(material(), target, pending.rawEnd)
-      const message = carrier(target, f.session.id, pending.applications[0]!.decisionKey)
-      if (message.role !== 'system') throw new Error('Expected hidden target')
-      const events = f.session.snapshotEvents(), event = f.session.append('system/message', { turn: 1, step: 1, message }, {
+      expect(pending.applications[0]!.targets).toHaveLength(1)
+      const { blockNumber, hash, targetRepresentation } = target.choice
+      if (targetRepresentation !== 'reduced') throw new Error('Expected raw to reduced on first compression')
+      const text = readPayloads(f.db, { payloadIds: [target.summary.reducedPayloadId] })[0]!.value
+      if (typeof text !== 'string') throw new Error('Missing accepted reduced text')
+      const message = buildReplacementCarrier({ decisionKey: pending.applications[0]!.decisionKey,
+        ownerSessionId: f.session.id, choice: { blockNumber, hash, targetRepresentation }, text })
+      if (message.role !== 'user') throw new Error('Expected a visible reduced carrier')
+      const events = f.session.snapshotEvents(), event = f.session.append('user/message', message, {
         surfaceOp: { op: 'replace', startSeq: events[range.surfaceSourceSeqs[0]!]!.seq, endSeq: events[range.surfaceSourceSeqs.at(-1)!]!.seq },
         sourceEventSeqs: range.surfaceSourceSeqs.map(seq => events[seq]!.seq) })
       expect(f.db.prepare('SELECT 1 FROM raw_events WHERE seq=?').get(event.seq)).toBeUndefined()
@@ -228,6 +235,10 @@ describe('real application range and last-after Native production', () => {
       const op = measureApplicationAfter({ source: material(), before, event, history: { measurementActivityId: before.measurement.foregroundHistoryMeasurementActivityId } }, meter)
       const result = await op; await op.actual
       expect(result.beforeMeasurementActivityId).toBe(before.measurement.activityId); expect(result.rawEnd).toBe(event.seq + 1)
+      const after = prefixInput(material(), result.rawEnd)
+      expect(after.messages).toContainEqual(message)
+      const expected = meter.countPrefix({ messages: after.messages, ...nativeRequestControls(old.controls) })
+      expect(result.inputTokens).toBe(await expected); await expected.actual
       expect(f.db.prepare('SELECT 1 FROM raw_events WHERE seq=?').get(event.seq)).toBeUndefined()
       expect(f.db.prepare('SELECT 1 FROM compression_completions WHERE decisionActivityId=?').get(d)).toBeUndefined()
     } finally { await f.close() }

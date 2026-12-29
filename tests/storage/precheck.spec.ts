@@ -339,9 +339,9 @@ describe('actual precheck readings and current derived source transaction',()=>{
     f.body();const later=acceptPrecheck(f.db,f.input([],20,500000))
     const current=f.db.prepare('SELECT activityId FROM local_measurements WHERE baselineMeasurementActivityId IS NOT NULL ORDER BY basisActivityId DESC,dependsOnActivityId DESC,activityId DESC LIMIT 1').get()!
     expect(current.activityId).toBe(BigInt(later.acceptance.contextMeasurementActivityId))
-    expect(f.db.prepare('SELECT activityId FROM local_measurements WHERE baselineMeasurementActivityId IS NOT NULL AND inputTokens>=896000 ORDER BY activityId LIMIT 1').get()!.activityId).toBe(BigInt(first.acceptance.contextMeasurementActivityId))
-    const detail=f.db.prepare('EXPLAIN QUERY PLAN SELECT activityId FROM local_measurements WHERE baselineMeasurementActivityId IS NOT NULL AND inputTokens>=896000 ORDER BY activityId LIMIT 1').all().map(row=>row.detail).join('\n')
-    expect(detail).toContain('local_measurements_quality_exhausted')
+    expect(f.db.prepare('SELECT firstExhaustionMeasurementActivityId AS activityId FROM quality_measurement_references').get()!.activityId).toBe(BigInt(first.acceptance.contextMeasurementActivityId))
+    const detail=f.db.prepare('EXPLAIN QUERY PLAN SELECT firstExhaustionMeasurementActivityId AS activityId FROM quality_measurement_references').all().map(row=>row.detail).join('\n')
+    expect(detail).toContain('quality_measurement_references')
   })
 
   it('requires a reused history FK to cover newer original content and refuses broken adopted baseline provenance',()=>{

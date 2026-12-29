@@ -375,9 +375,9 @@ describe('pure fixed-source reconstruction selection and prepare', () => {
         const source = readPendingApplications(f.db, { decisionActivityId: d }).applications[0]!, target = source.targets[0]!
         const nodes = f.session.surface.nodes, from = nodes.indexOf(SessionSeq(target.original[0]!.seq)), to = nodes.indexOf(SessionSeq(target.original.at(-1)!.seq))
         const sources = nodes.slice(from, to + 1), message = buildReplacementCarrier({ decisionKey: source.decisionKey, ownerSessionId: f.paths.sessionId,
-          choice: { blockNumber: target.choice.blockNumber, hash: target.choice.hash, targetRepresentation: 'hidden' }, text: null })
-        if (message.role !== 'system') throw new Error('Expected actual hidden carrier')
-        const event = f.session.append('system/message', { turn: 1, step: 1, message }, { surfaceOp: { op: 'replace', startSeq: sources[0]!, endSeq: sources.at(-1)! }, sourceEventSeqs: sources })
+          choice: { blockNumber: target.choice.blockNumber, hash: target.choice.hash, targetRepresentation: 'reduced' }, text: 'reduced' })
+        if (message.role !== 'user') throw new Error('Expected actual reduced carrier')
+        const event = f.session.append('user/message', message, { surfaceOp: { op: 'replace', startSeq: sources[0]!, endSeq: sources.at(-1)! }, sourceEventSeqs: sources })
         return acceptReplacement(f.db, { decisionActivityId: d, blockNumber: target.choice.blockNumber, event,
           after: source.targets.length === 1 ? { beforeMeasurementActivityId: source.before!.measurement.activityId, rawEnd: rawCut(event.seq + 1),
             inputTokens: 50, history: { measurementActivityId: source.before!.measurement.foregroundHistoryMeasurementActivityId } } : null }).acceptance

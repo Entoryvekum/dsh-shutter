@@ -30,7 +30,7 @@ async function fixture() {
       join(root, 'package.json'),
       JSON.stringify({
         name: `@deepseek-ai/${name}`,
-        version: '0.3.0-rc.3',
+        version: '0.4.0-rc.1',
         exports: { './package.json': './package.json' },
       }),
     )

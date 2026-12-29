@@ -22,7 +22,7 @@ describe('request cancellation between successful SQL and an unissued Native rea
     })
     vi.spyOn(f.adapter, 'stream').mockImplementation(async function* () {
       const block = f.original.capture.blocks[0]!.block
-      yield* decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'hidden' }], { inputTokens: 17, outputTokens: 11 })
+      yield* decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'reduced', rating: { retentionLevel: 2 } }], { inputTokens: 17, outputTokens: 11 })
     })
     try {
       const error = await f.run(actor.signal).then(() => undefined, error => error as unknown)

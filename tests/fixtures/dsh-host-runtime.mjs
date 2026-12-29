@@ -124,6 +124,9 @@ try {
     return operation
   }
   class Adapter extends llm.LlmAdapter {
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+    }
     async *stream(request) {
       calls++
       assert.ok(ctx.shutter)

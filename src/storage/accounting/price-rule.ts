@@ -46,9 +46,16 @@ export function validatePriceRuleInput(rule: PriceRuleInput): void {
   const value = object(
     rule,
     ['fixedCost', 'tiers'],
-    ['fixedCost', 'tiers', 'activityId', 'routeId'],
+    ['fixedCost', 'tiers', 'tokenCorrection', 'activityId', 'routeId'],
   )
   rate(value.fixedCost)
+  if (
+    Object.hasOwn(value, 'tokenCorrection') &&
+    (typeof value.tokenCorrection !== 'number' ||
+      !Number.isFinite(value.tokenCorrection) ||
+      value.tokenCorrection <= 0)
+  )
+    throw new TypeError('Token correction must be finite and positive')
   if (
     !Array.isArray(value.tiers) ||
     types.isProxy(value.tiers) ||

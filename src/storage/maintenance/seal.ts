@@ -13,7 +13,7 @@ import type { ActivityId, BlockNumber } from '../primitives.js'
 import type { BlockSeal, SealBlock } from './block-types.js'
 import type { HistoryReading } from '../core/source-types.js'
 
-/** Pure complete seal ingress. Checkpoint and the normal >4000/precheck/tool hard gates belong
+/** Pure complete seal ingress. Checkpoint and the normal length/precheck/tool hard gates belong
  * to the actual producer; a boolean, copied tag text or an invented end is not a replacement. */
 export function prepareSeal(original: SealBlock): SealBlock {
   const input = JSON.parse(canonicalJson(original)) as SealBlock

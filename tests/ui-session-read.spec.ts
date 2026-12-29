@@ -135,6 +135,41 @@ describe('UI source subscriptions and independently selected task windows',()=>{
       expect(f.view.getSnapshot().rawRange?.fromSeq).toBe(1)
     } finally {release.resolve();await f.close()}
   })
+  it('reopens an ended accepted session watch and reads a fresh baseline on the same binding',async()=>{
+    const f=await fixture(),end=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
+    try {
+      f.setStream(async function*(signal){
+        if(f.streamSignals.length===1){yield{kind:'ready'};await end.promise;return}
+        await resume.promise;yield{kind:'ready'};await untilAbort(signal)
+      })
+      f.start()
+      await vi.waitFor(()=>expect(f.view.getSnapshot().subscription.state).toBe('ready'))
+      const old=f.view.getSnapshot().sourceSignal!
+      f.f.finish(f.f.fore())
+      end.resolve()
+      await vi.waitFor(()=>expect(f.streamSignals).toHaveLength(2))
+      expect(f.view.getSnapshot()).toMatchObject({subscription:{state:'reconnecting'},overview:null})
+      expect(old.aborted).toBe(true)
+      expect(f.view.ownsSource(old)).toBe(false)
+      resume.resolve()
+      await vi.waitFor(()=>expect(f.view.getSnapshot().overview?.acceptedRawEnd).toBe(f.f.session.seq))
+      expect(f.view.getSnapshot().subscription.state).toBe('ready')
+      expect(f.streamSignals).toHaveLength(2)
+      expect(f.calls.filter(call=>call.method==='readOverview')).toHaveLength(2)
+    } finally {end.resolve();resume.resolve();await f.close()}
+  })
+  it('reports an empty session stream before ready without reopening or exposing any reads',async()=>{
+    const f=await fixture()
+    try {
+      f.setStream(async function*(){return})
+      f.start()
+      await vi.waitFor(()=>expect(f.view.getSnapshot().subscription).toMatchObject({
+        state:'failed',message:expect.stringContaining('初始状态'),
+      }))
+      expect(f.calls).toEqual([])
+      expect(f.streamSignals).toHaveLength(1)
+    } finally {await f.close()}
+  })
   it('invalidates an old reader while its RPC is pending, then creates one fresh subscription without leaking old pages',async()=>{
     const f=await fixture(),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>(),withdraw=Promise.withResolvers<void>()
     try {

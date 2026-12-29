@@ -1,3 +1,4 @@
+import { correctedTokens } from './token-correction.js'
 import { activityBasis, activityId, routeId } from '../storage/primitives.js'
 import type {
   ActivityBasis,
@@ -255,8 +256,12 @@ function readCacheRoute(input: CacheEconomicsInput, route: CacheRoute, p: number
     activityId(price.activityId)
     if (price.routeId !== route.routeId || price.activityId > input.basisActivityId)
       throw new Error('Cache price differs from its route or fixed view')
-    const tier = selectPriceTier(price, input.afterTokens!)
-    delta = finiteAmount(tier.missPrice - tier.hitPrice, 'post-plan miss premium')
+    const tier = selectPriceTier(price, correctedTokens(input.afterTokens!, price.tokenCorrection))
+    // Geometry remains in raw recipe tokens. Convert the per-token premium once for both K and B.
+    delta = finiteAmount(
+      (tier.missPrice - tier.hitPrice) * (price.tokenCorrection ?? 1),
+      'post-plan miss premium',
+    )
     tierOrdinal = tier.tierOrdinal
   }
   const rebuilds = alternatives.map((alternative) => {

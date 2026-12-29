@@ -44,7 +44,7 @@ describe('admission of every empty session', () => {
       if (canceled) events.push(seed.append('agent/inbox/spliced', {
         target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled',
       }))
-      const { agent } = await f.ctx.agents.create({ sessionId: SessionId('ordinary-queued'), seed: events, agentOptions: route })
+      const { agent } = await f.ctx.agents.createFromData(await f.ctx.sessionData.create(SessionId('ordinary-queued'), {}, { seed: events }), { agentOptions: route })
       expect(f.ctx.shutter.readAdmissionStatus(agent.session)).toEqual({ kind: 'ordinary' })
       await agent.whenIdle()
       agent.followup(input()); await agent.whenIdle()

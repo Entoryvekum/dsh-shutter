@@ -1,3 +1,4 @@
+import { correctedTokens } from './token-correction.js'
 import { isSafeInteger } from '../validation.js'
 import { activityBasis } from '../storage/primitives.js'
 import type {
@@ -239,7 +240,8 @@ export function readTierSupport(input: TierCorrectionInput): TierCorrectionSuppo
     .slice(1)
     .filter(
       (tier) =>
-        input.afterTokens! < tier.lowerBoundTokens && tier.lowerBoundTokens <= input.beforeTokens,
+        correctedTokens(input.afterTokens!, price.tokenCorrection) < tier.lowerBoundTokens &&
+        tier.lowerBoundTokens <= correctedTokens(input.beforeTokens, price.tokenCorrection),
     )
     .map((tier) => tier.tierOrdinal)
   return Object.freeze({
@@ -540,14 +542,15 @@ function collectBoundaries(
     if (
       tier === undefined ||
       tier.lowerBoundTokens === 0 ||
-      boundary.inputTokens < tier.lowerBoundTokens
+      correctedTokens(boundary.inputTokens, price.tokenCorrection) < tier.lowerBoundTokens
     ) {
       throw new Error('Boundary has no valid crossed threshold')
     }
     hot(boundary, boundary.supportStatus)
     if (
       boundary.supportStatus === 'hot-append' &&
-      boundary.inputTokens - boundary.normalMissTokens! >= tier.lowerBoundTokens
+      correctedTokens(boundary.inputTokens - boundary.normalMissTokens!, price.tokenCorrection) >=
+        tier.lowerBoundTokens
     ) {
       throw new Error('Hot boundary reference already reached its threshold')
     }
@@ -700,19 +703,20 @@ function readTerm(
 ): TierCorrectionTerm | null {
   const { input, support, evidence, readOrdinal, baseOrdinal, preview, localOutputs } = values
   const start = support.supportStartActivityId!
+  const correction = input.price!.tokenCorrection
   const isPreview =
     boundary === undefined &&
     preview !== null &&
     preview.hotStatus !== 'no-prior' &&
     preview.previousInputTokens !== null &&
-    preview.previousInputTokens < tier.lowerBoundTokens
+    correctedTokens(preview.previousInputTokens, correction) < tier.lowerBoundTokens
   if (boundary === undefined && !isPreview) return null
   const source = boundary ?? preview!
   const position = boundary?.crossingSettlementActivityId ?? input.basisActivityId
   if (boundary !== undefined && position <= start) return null
   if (
-    BigInt(source.inputTokens) - BigInt(support.reclaimableTokens) >=
-    BigInt(tier.lowerBoundTokens)
+    correctedTokens(Math.max(0, source.inputTokens - support.reclaimableTokens), correction) >=
+    tier.lowerBoundTokens
   ) {
     return null
   }
@@ -729,17 +733,27 @@ function readTerm(
   }
   const output =
     boundary === undefined ? undefined : localOutputs.get(boundary.crossingSettlementActivityId)
-  const outputTokens = output?.tokens ?? null
+  // Keep the durable crossing witness raw. Charge the same rounded endpoints as the local bill.
+  const inputTokens = correctedTokens(source.inputTokens, correction)
+  const priced = {
+    ...source,
+    inputTokens,
+    normalMissTokens:
+      source.normalMissTokens === null
+        ? null
+        : inputTokens - correctedTokens(source.inputTokens - source.normalMissTokens, correction),
+  }
+  const outputTokens = output === undefined ? null : correctedTokens(output.tokens, correction)
   const outputMeasurement = output?.measurementActivityId ?? null
   const status =
     boundary?.supportStatus ?? (preview!.hotStatus === 'known' ? 'hot-append' : preview!.hotStatus)
-  const value = status === 'hot-append' ? amount(count, source, outputTokens, prices) : null
+  const value = status === 'hot-append' ? amount(count, priced, outputTokens, prices) : null
   const termStatus: TierTermStatus =
     status === 'unsupported-prefix'
       ? 'not-applicable'
       : value !== null
         ? 'known'
-        : count === 0 || nonnegative(prices, source, outputTokens)
+        : count === 0 || nonnegative(prices, priced, outputTokens)
           ? 'omitted-positive'
           : 'unknown'
   return Object.freeze({

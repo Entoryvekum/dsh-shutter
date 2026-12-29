@@ -20,6 +20,7 @@ function setup(host: Pick<Host, 'adapter'>) {
     provider,
     id,
     name: id,
+    context: { contextWindow: 1_000_000 },
     reasoning: { efforts: [high, extended].map((id) => ({ id, name: id })), defaultEffort: high },
   }))
 }

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { modelText } from './maintenance-adversary.js'
 import { waitForExecution } from '../src/runtime/execution.js'
 import { defineContentToolFixture } from './tool-fixture.js'
 import { retryAtNextRequest, beginRecoveryRequest, maintenancePublicFixture as fixture, maintenanceInput as input, pauseMaintenanceCommit, maintenanceFaultDatabase, maintenanceReadDatabase } from './maintenance-public-fixture.js'
@@ -78,13 +79,13 @@ describe('explicit maintenance retry in a real request', () => {
       expect(initialInputTokens).toBeGreaterThanOrEqual(64000)
       const old = (await f.summaries())[0]!
       expect(old.blockNumbers).toHaveLength(1)
-      await f.generate('normal sampled backlog '.repeat(1450))
+      await f.generate('normal sampled backlog '.repeat(2150))
       await f.generate('seal the genuinely sampled backlog')
       await f.generate('move current-input protection beyond that sealed backlog')
       const sampled = (await f.blocks()).find(block => block.sealActivityId !== null && !old.blockNumbers.includes(block.blockNumber))!
       expect(sampled).toBeDefined()
       expect(sampled.sample).not.toBeNull(); expect(sampled.summary).toBeNull()
-      expect(sampled.sample!.rawContextTokens - sampled.sample!.hiddenContextTokens).toBeGreaterThan(4000)
+      expect(sampled.sample!.rawContextTokens - sampled.sample!.hiddenContextTokens).toBeGreaterThan(6000)
       expect(sampled.unpreparedMeasurementActivityId).not.toBeNull()
       expect(sampled.protection.latestUserInputActivityId).toBeNull()
       release.resolve()
@@ -254,65 +255,76 @@ describe('explicit maintenance retry in a real request', () => {
   })
 
   it('runs one decision before sending after recovery and assesses the same block on the next request', async () => {
-    const f = await fixture({ fixedCost: 1, seedRepetitions: 600, minimalSummary: 'minimal '.repeat(5400) })
+    const f = await fixture({ fixedCost: 20000, seedRepetitions: 900 })
     try {
-      await f.seed(); await silence(f, 'decision')
-      await f.generate('real foreground waiting after the prepared candidate was installed')
-      const prior = (await f.blocks())[0]!
-      expect(prior.representation).toBe('raw'); expect(prior.sample).toMatchObject({reducedContextTokens:expect.any(Number),minimalContextTokens:expect.any(Number)})
-      expect(prior.sample!.rawContextTokens - prior.sample!.reducedContextTokens!).toBeGreaterThan(0)
-      // This is the actual scripted provider's choice before SDK collection: skip the
-      // profitable next tier and submit a longer minimal representation, without changing I/p.
-      const stream = vi.spyOn(f.adapter, 'stream'), previous = stream.getMockImplementation()!
-      stream.mockImplementation(async function* (request) {
-        for await (const chunk of Reflect.apply(previous, f.adapter, [request])) {
-          if (chunk.type === 'block-end' && chunk.block.type === 'text' && request.purpose === 'compaction') {
-            const response = JSON.parse(chunk.block.text) as { decisions?: { id: number; hash: string; representation: string; rating?: unknown }[] }
-            if (response.decisions !== undefined) {
-              yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ decisions: response.decisions.map(choice => ({ ...choice, representation: 'minimal', rating: { retentionLevel: 1 } })) }) } }
-              continue
-            }
-          }
-          yield chunk
-        }
+      await f.seed(2); await silence(f, 'decision')
+      // Accrue enough to admit both candidates together, but not the second on its own.
+      for (let i = 0; i < 5 && ((await f.overview()).waiting.Hkv.amount ?? 0) <= 18000; i++)
+        await f.generate('real foreground waiting after the prepared candidates were installed')
+      const [first, second] = await f.blocks()
+      const prior = second!
+      expect(prior.representation).toBe('raw')
+      expect(prior.sample!.rawContextTokens - prior.sample!.reducedContextTokens!).toBeGreaterThan(
+        0,
+      )
+      f.setHook(async (_request, kind) => {
+        if (kind !== 'decision') return
+        return modelText(
+          JSON.stringify({
+            decisions: [
+              {
+                id: 1,
+                hash: first!.hash.slice(0, 8),
+                representation: 'raw',
+                rating: { retentionLevel: 4 },
+              },
+              {
+                id: 2,
+                hash: prior.hash.slice(0, 8),
+                representation: 'reduced',
+                rating: { retentionLevel: 2 },
+              },
+            ],
+          }),
+        )
       })
       const before = f.trace.length, foreground = f.adapter.requests.length
       const [result] = await Promise.all([
         f.ctx.shutter.retryMaintenance(f.agent.id),
-        f.generate('Send even if the chosen representation has no savings'),
+        f.generate('Send even if the chosen representation cannot pay for the compression'),
       ])
       expect(result).toEqual({ status: 'resumed' })
       expect(f.trace.slice(before)).toEqual(['decision', 'foreground'])
       expect(f.adapter.requests).toHaveLength(foreground + 1)
-      expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('UNIQUE RAW BLOCK 1')
+      expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('UNIQUE RAW BLOCK 2')
       const tasks = (await f.decisions()).filter(task => task.endActivityId !== null)
       expect(tasks).toHaveLength(1)
       const task = tasks[0]!, detail = await f.ctx.shutter.readCallDetails(f.agent.id, { kind: 'decision-task', taskStartActivityId: task.startActivityId })
       const decision = detail.decision!
-      expect(decision.force).toBe(false); expect(decision.choices).toHaveLength(1)
-      expect(decision.choices[0]!.targetRepresentation).toBe('minimal')
+      expect(decision.force).toBe(false); expect(decision.choices).toHaveLength(2)
+      expect(decision.choices[1]!.targetRepresentation).toBe('reduced')
       expect(decision.authorizedBlockNumbers).toEqual([]); expect(decision.receipts).toEqual([])
       expect(task.compression).toBeNull(); expect(decision.plan).not.toBeNull()
-      const current = (await f.blocks())[0]!
+      const current = (await f.blocks())[1]!
       expect(current.representation).toBe('raw'); expect(current.rating).toEqual(prior.rating)
       expect(current.expiryActivityId).toBe(prior.expiryActivityId)
       expect((await f.summaries()).filter(summary => summary.endActivityId !== null)).toHaveLength(1)
       const resume = (await f.overview()).maintenance.instruction!
       expect(resume.kind).toBe('resume')
       expect(task.endActivityId!).toBeLessThan(resume.activityId)
+      f.setHook(undefined)
       await f.generate('A new request reassesses the same eligible block')
       expect(f.trace.slice(before)).toEqual(['decision', 'foreground', 'decision', 'foreground'])
       expect(f.adapter.requests).toHaveLength(foreground + 2)
-      expect((await f.blocks())[0]!.representation).toBe('raw')
+      expect((await f.blocks())[1]!.representation).toBe('reduced')
       await f.stop()
-      // Cold point read of the permanent mI parent proves actual Native p >= actual I;
-      // no source, clock or economic quantity is changed to make the decision unprofitable.
+      // The first decision had positive net savings but insufficient benefit for its subset.
       const db = await maintenanceReadDatabase(f)
       try {
         const original = db.prepare('SELECT inputTokens FROM local_measurements WHERE activityId=?').get(task.contextMeasurementActivityId)!
         if (typeof original.inputTokens !== 'bigint') throw new Error('The actual original I has no integer token reading')
-        expect(BigInt(decision.plan!.inputTokens)).toBeGreaterThanOrEqual(original.inputTokens)
-        expect(db.prepare('SELECT COUNT(*) n FROM block_ratings WHERE activityId=?').get(decision.activityId)!.n).toBe(0n)
+        expect(BigInt(decision.plan!.inputTokens)).toBeLessThan(original.inputTokens)
+        expect(db.prepare('SELECT COUNT(*) n FROM block_ratings WHERE activityId=? AND blockNumber=2').get(decision.activityId)!.n).toBe(0n)
       } finally { db.close() }
     } finally { await f.dispose() }
   })

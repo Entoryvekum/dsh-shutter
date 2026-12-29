@@ -4,13 +4,12 @@ import { validatePreparationRecords } from '../src/maintenance/preparation-recor
 import { auditFixture } from './preparation-record-fixture.js'
 
 const targets = [1, 2, 3].map(number => ({ number, hash: `EXAMPLE${number}`, sources: [
-  { source: 1, texts: ['Original.'], hint: { source: 1, kind: 'user_text' as const } },
+  {source:1,kind:'user_text'},
 ] }))
-/** Test-only final text and explicit correction records in the current format. */
+/** Test-only final text and per-unit records in the current format. */
 function records(number: number, texts: readonly string[]) {
   const audit = auditFixture(number, `EXAMPLE${number}`)
-  audit[0].entries = [...texts.map((text, i) => ({ id: `1.${i + 1}`, anchor: 'Original.', text })), { check_source: 1, changes: [] }]
-  audit[1].paragraphs = [texts.map((_, i) => `1.${i + 1}`)]
+  audit[0].entries = (texts.length?texts:['']).map((text,i)=>({source:number+'.'+(i+1),text}))
   return audit
 }
 const diagnose = (records: readonly unknown[]) => diagnosePreparationBatch(records, targets.slice(0, 2), [])
@@ -24,7 +23,7 @@ describe('ordered preparation diagnosis rules', () => {
     expect(result.diagnostics[0]).toMatchObject({ code: 'cross-block-repetition', action: 'retry-batch',
       message: expect.stringContaining('own source_units'), details: {
       blocks: [1, 2], repeatedCharacters: 1100, smallerCharacters: 1100, ratio: 1,
-      matches: [{ fragments: ['1.2', '1.1'] }, { fragments: ['1.3', '1.2'] }],
+      matches: [{ entries: ['1.2', '2.1'] }, { entries: ['1.3', '2.2'] }],
     } })
     expect(JSON.stringify([a, b])).toBe(before)
   })
@@ -46,15 +45,10 @@ describe('ordered preparation diagnosis rules', () => {
     const result = diagnose([...records(1, [common, common]), ...records(2, [common, 'u'.repeat(1000)])])
     expect(result.action).toBe('accept')
   })
-  it('uses only final surviving fragment text after modifications, deletions and additions', () => {
-    const shared = 's'.repeat(1000), a = records(1, [shared, 'Independent material.'])
-    a[0].entries.push({ check_source: 1, changes: [
-      { op: 'modify', id: '1.1', reason: 'Fix.', anchor: 'Original.', text: 'Distinct replacement.' },
-      { op: 'delete', id: '1.2', reason: 'Remove.' },
-    ] })
-    expect(diagnose([...a, ...records(2, [shared])]).action).toBe('accept')
-    a[0].entries.push({ check_source: 1, changes: [{ op: 'add', id: '1.3', reason: 'Restore omitted information.', anchor: 'Original.', text: shared }] })
-    expect(diagnose([...a, ...records(2, [shared])]).action).toBe('retry-batch')
+  it('compares only the latest text for an entry after supplementation',()=>{
+    const shared='s'.repeat(1000),a=records(1,[shared]),b=records(2,[shared])
+    expect(diagnose([...a,...b,records(1,['distinct'])[0]]).action).toBe('accept')
+    expect(diagnose([...a,...b,records(1,['distinct'])[0],a[0]]).action).toBe('retry-batch')
   })
   it('diagnoses severe overlap before required-data repair even when neither block is complete', () => {
     const a = records(1, ['s'.repeat(1000)]), b = records(2, ['s'.repeat(1000)])
@@ -65,10 +59,10 @@ describe('ordered preparation diagnosis rules', () => {
   })
   it('does not compare stale text when an explicit damaged replacement still needs repair', () => {
     const same = 's'.repeat(1000), a = records(1, [same]), b = records(2, [same])
-    const corrupt = { type: 'inventory', id: 2, entries: [{ id: '1.1', text: undefined }] }
+    const corrupt = { kind: 'reduced', block: 2, entries: [{ source: '2.1', text: undefined }] }
     const result = diagnose([...a, ...b, corrupt])
     expect(result.action).toBe('supplement')
-    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'required-data', fragment: '1.1' }))
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'required-data', source: '2.1' }))
   })
   it('includes previously accepted blocks in batch diagnosis', () => {
     const same = 's'.repeat(1000), a = records(1, [same])
@@ -78,8 +72,8 @@ describe('ordered preparation diagnosis rules', () => {
   })
   it('retains missing-data repair and monitoring as separate actions', () => {
     const a = records(1, ['Different first text.']), b = records(2, ['Different second text.'])
-    a[0].entries[0] = { id: '1.1', anchor: 'wrong anchor', text: 'Different first text.' }
-    const repair = diagnose([...a, ...b.filter(record => record.type !== 'minimal')])
+    a[0].entries[0] = { source:'9.1', text: 'Different first text.' }
+    const repair = diagnose([...a, ...b.filter(record => record.kind !== 'minimal')])
     expect(repair.action).toBe('supplement')
     expect(repair.diagnostics.some(issue => issue.action === 'monitor')).toBe(true)
     const complete = diagnose([...a, ...b])

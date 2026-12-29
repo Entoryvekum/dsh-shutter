@@ -43,43 +43,41 @@ describe('normal-output JSON boundary', () => {
     expect(result.records).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]); expect(result.issue?.kind).toBe('syntax')
   })
   it('recovers the premature outer closure observed in the real API response', () => {
-    const a = { type: 'inventory', id: 1, entries: [] }, b = { type: 'minimal', id: 1, text: 'kept' }
+    const a = { kind: 'reduced', block: 1, entries: [] }, b = { kind: 'minimal', block: 1, text: 'kept' }
     const input = '```json\n{"records":[' + JSON.stringify(a) + ']},\n' + JSON.stringify(b) + '\n```'
     expect(parsePreparationJson(input).records).toEqual([a, b])
   })
   it('repairs separators and closing punctuation without rewriting quoted content', () => {
-    const input = '{"records":[{"type":"minimal" "id":1,"text":"literal { and }",}, {"type":"rating","id":1,"rating":{"retentionLevel":2}'
+    const input = '{"records":[{"kind":"minimal" "block":1,"text":"literal { and }",}, {"kind":"rating","block":1,"retentionLevel":2}'
     expect(parsePreparationJson(input).records).toEqual([
-      { type: 'minimal', id: 1, text: 'literal { and }' },
-      { type: 'rating', id: 1, rating: { retentionLevel: 2 } },
+      { kind: 'minimal', block: 1, text: 'literal { and }' },
+      { kind: 'rating', block: 1, retentionLevel: 2 },
     ])
   })
   it('does not extract fake records from quoted prose or nested record metadata', () => {
-    const value = { type: 'minimal', id: 1, text: '{"type":"submit","id":99}', extra: { type: 'submit', id: 2 } }
+    const value = { kind: 'minimal', block: 1, text: '{"kind":"rating","block":99}', extra: { kind: 'rating', block: 2 } }
     expect(parsePreparationJson('```json\n' + JSON.stringify({ records: [value] }) + '\n```').records).toEqual([value])
   })
   it('does not promote nested metadata to records when the containing record is malformed', () => {
-    const input = '{"records":[{"type":"minimal","id":1,"extra":{"type":"submit","id":99},"text":"unfinished'
+    const input = '{"records":[{"kind":"minimal","block":1,"extra":{"kind":"rating","block":99},"text":"unfinished'
     const result = parsePreparationJson(input)
-    expect(result.records).toEqual([{ type: 'minimal', id: 1, extra: { type: 'submit', id: 99 } }])
+    expect(result.records).toEqual([{ kind: 'minimal', block: 1, extra: { kind: 'rating', block: 99 } }])
   })
 
-  it('does not certify a quoted prefix or lose following fragments after unescaped code quotes', () => {
-    const input = '{"records":[{"type":"inventory","id":37,"entries":['
-      + '{"id":"37.3","anchor":"format","text":"and `("(" + label + number + ")")` for negative op."},'
-      + '{"id":"37.4","anchor":"read","text":"Indirect reads remain intact."},'
-      + '{"id":"37.5","anchor":"write","text":"Indirect writes remain intact."},'
-      + '{"check_source":1,"changes":[]}]}]}'
+  it('does not certify a quoted prefix or lose following entries after unescaped code quotes', () => {
+    const input = '{"records":[{"kind":"reduced","block":37,"entries":['
+      + '{"source":"37.3","text":"and `("(" + label + number + ")")` for negative op."},'
+      + '{"source":"37.4","text":"Indirect reads remain intact."},'
+      + '{"source":"37.5","text":"Indirect writes remain intact."}]}]}'
     const parsed = parsePreparationJson(input)
     expect(parsed.complete).toBe(false)
-    expect(parsed.records).toEqual([{ type: 'inventory', id: 37, entries: [
-      expect.objectContaining({ id: '37.3', text: undefined }),
-      { id: '37.4', anchor: 'read', text: 'Indirect reads remain intact.' },
-      { id: '37.5', anchor: 'write', text: 'Indirect writes remain intact.' },
-      { check_source: 1, changes: [] },
+    expect(parsed.records).toEqual([{ kind: 'reduced', block: 37, entries: [
+      expect.objectContaining({ source: '37.3', text: undefined }),
+      { source: '37.4', text: 'Indirect reads remain intact.' },
+      { source: '37.5', text: 'Indirect writes remain intact.' },
     ] }])
-    const fragment = (parsed.records[0] as { entries: { text?: string }[] }).entries[0]!
-    expect(Object.hasOwn(fragment, 'text')).toBe(true)
+    const entry = (parsed.records[0] as { entries: { text?: string }[] }).entries[0]!
+    expect(Object.hasOwn(entry, 'text')).toBe(true)
   })
 
   it.each(['1e+', '1e1e', '1.2.3'])('does not reuse the numeric prefix of %s in objects or arrays', value => {
@@ -103,7 +101,7 @@ describe('normal-output JSON boundary', () => {
     expect(result.issue).toBeDefined()
   })
   it('keeps complete earlier records when a later malformed record exceeds the library stack', () => {
-    const first = { type: 'minimal', id: 1, text: 'Preserved first record.' }
+    const first = { kind: 'minimal', block: 1, text: 'Preserved first record.' }
     const result = parsePreparationJson('{"records":[' + JSON.stringify(first) + ',{"id":2,"value":' + '['.repeat(10000))
     expect(result.records).toContainEqual(first)
     expect(result.complete).toBe(false)
@@ -113,7 +111,7 @@ describe('normal-output JSON boundary', () => {
     expect(result.records).toEqual([{ id: 1, text: undefined }])
   })
   it('retains both readable record arrays when the root records property is repeated', () => {
-    const a = { type: 'minimal', id: 1, text: 'first' }, b = { type: 'minimal', id: 2, text: 'second' }
+    const a = { kind: 'minimal', block: 1, text: 'first' }, b = { kind: 'minimal', block: 2, text: 'second' }
     const parsed = parsePreparationJson('{"records":[' + JSON.stringify(a) + '],"records":[' + JSON.stringify(b) + ']}')
     expect(parsed.records).toEqual([a, b])
     expect(parsed.issue?.message).toContain('Duplicate JSON property')

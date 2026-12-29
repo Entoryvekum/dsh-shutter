@@ -45,6 +45,7 @@ export interface ForkSessionTargetInput {
   readonly messageSeq: number
   readonly options: ForkAgentOptions
   readonly setup?: ForkTargetSetup
+  readonly takeHandle?: (handle: import('@deepseek-ai/dsh-agent').AgentHandle) => void
 }
 
 /** Actual factory collaboration only; Startup structurally supplies these five methods.

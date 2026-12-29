@@ -1,14 +1,18 @@
 import { decisionPrefix, decisionSuffix } from '../authored-prompts.js'
 import { z } from 'zod'
-import { BlockRatingSchema, RepresentationChoiceSchema, representationRank } from './block.js'
-import type { BlockRating, BlockRepresentation, RepresentationChoice } from './block.js'
+import {
+  BlockRatingSchema,
+  decisionTransitionError,
+  minimumDecisionLevel,
+  RepresentationChoiceSchema,
+} from './block.js'
+import type { BlockRepresentation, RepresentationChoice } from './block.js'
 
 /** Pure model guidance only. The SQL task/source owns full identity, interval and eligibility. */
 export interface DecisionPromptTarget {
   readonly number: number
   readonly hash: string
   readonly representation: Exclude<BlockRepresentation, 'hidden'>
-  readonly rating: BlockRating
 }
 export const DecisionSubmissionSchema = z.strictObject({
   id: z.number().int().positive(),
@@ -25,16 +29,18 @@ export function readDecisionRepresentation(
   value: z.infer<typeof DecisionSubmissionSchema>,
   current: BlockRepresentation,
 ): RepresentationChoice {
+  const issue = decisionTransitionError(current, value.representation)
+  if (issue) throw new InvalidDecisionChoice(issue)
   const choice = RepresentationChoiceSchema.safeParse({
     representation: value.representation,
     ...(value.rating === undefined ? {} : { rating: value.rating }),
   })
   if (!choice.success)
     throw new InvalidDecisionChoice(
-      'A visible representation requires retentionLevel from 1 through 4; hidden must not carry a rating.',
+      value.representation === 'hidden'
+        ? 'Omit rating for hidden.'
+        : `For ${value.representation}, set rating.retentionLevel to an integer from ${minimumDecisionLevel[value.representation]} through 4.`,
     )
-  if (representationRank[value.representation] > representationRank[current])
-    throw new InvalidDecisionChoice('A decision cannot increase representation detail.')
   return choice.data
 }
 
@@ -43,7 +49,6 @@ function decisionTargetIndex(targets: readonly DecisionPromptTarget[]) {
     id: target.number,
     hash: target.hash.slice(0, 8),
     representation: target.representation,
-    rating: target.rating,
   }))
 }
 

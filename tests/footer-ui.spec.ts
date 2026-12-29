@@ -1,7 +1,7 @@
 import { describe,expect,it } from 'vitest'
-import { readFooter } from '../src/ui/view.js'
+import { formatDecisionThreshold, readFooter } from '../src/ui/view.js'
 import type { SessionReadSnapshot } from '../src/ui/view.js'
-import { UIStatisticsSchema } from '../src/ui/protocol.js'
+import { UIFooterSchema, UIStatisticsSchema } from '../src/ui/protocol.js'
 import type { UISnapshot } from '../src/ui/protocol.js'
 import { readOverview } from '../src/storage/reads/overview.js'
 import { overviewFixture } from './storage/overview-fixture.js'
@@ -9,6 +9,46 @@ import { overviewFixture } from './storage/overview-fixture.js'
 const global=():UISnapshot=>({activities:[],errors:[],priceWarnings:[],footers:[],admissions:[],publishedSessionIds:[]})
 const read=():SessionReadSnapshot=>({subscription:{state:'loading'},overview:null,rawRange:null,summaryTasks:[],decisionTasks:[],offline:false,sourceSignal:undefined})
 describe('footer from independently sourced SQL and live execution observations',()=>{
+  it('uses the actual measurement and only its matching online observation',async()=>{
+    const f=await overviewFixture()
+    try {
+      const overview=readOverview(f.db)
+      const current=overview.quality.current!
+      const comparison={contextMeasurementActivityId:current.activityId,benefit:21,threshold:40}
+      const footer=UIFooterSchema.parse({owner:'s',state:'normal',statistics:null,stale:false,retryable:false,retryActive:false,comparison})
+      const frame={...global(),footers:[footer]}
+      const selected={...read(),subscription:{state:'ready' as const},overview}
+      const ready={state:'ready' as const}
+      expect(readFooter(frame,ready,'s',selected)).toMatchObject({contextTokens:100,comparison})
+      expect(readFooter(frame,ready,'s',{...selected,offline:true}).comparison).toBeUndefined()
+      expect(readFooter(frame,ready,'other',selected).comparison).toBeUndefined()
+      expect(readFooter(frame,{state:'reconnecting'},'s',selected).comparison).toBeUndefined()
+      const after={...overview,quality:{...overview.quality,current:{...current,kind:'after' as const,inputTokens:41,tokenCorrection:1.5}}}
+      const compressed=readFooter(frame,ready,'s',{...selected,overview:after})
+      expect(compressed.contextTokens).toBe(62)
+      expect(compressed.comparison).toBeUndefined()
+      f.precheck(101)
+      const newer=readFooter(frame,ready,'s',{...selected,overview:readOverview(f.db)})
+      expect(newer.contextTokens).toBe(101)
+      expect(newer.comparison).toBeUndefined()
+      for (const bad of [{threshold:-1},{benefit:Infinity},{contextMeasurementActivityId:0},{extra:1}])
+        expect(UIFooterSchema.safeParse({...footer,comparison:{...comparison,...bad}}).success).toBe(false)
+    } finally {await f.close()}
+  })
+  it('preserves the strict comparison and never invents a percentage for missing or zero denominators',()=>{
+    const show=(benefit:number|null,threshold:number|null)=>formatDecisionThreshold({contextMeasurementActivityId:1,benefit,threshold})
+    expect(formatDecisionThreshold(undefined)).toBe('—')
+    expect(show(null,10)).toBe('未知')
+    expect(show(20,null)).toBe('未知')
+    expect(show(0,0)).toBe('未超过')
+    expect(show(1,0)).toBe('已超过')
+    expect(show(-2,10)).toBe('-20.00%')
+    expect(show(0,10)).toBe('0.00%')
+    expect(show(99999,100000)).toBe('<100.00%')
+    expect(show(10,10)).toBe('100.00%')
+    expect(show(100001,100000)).toBe('>100.00%')
+    expect(show(25,10)).toBe('250.00%')
+  })
   it('reports loading/reconnecting/hard errors and explicit ordinary unavailability distinctly',()=>{
     expect(readFooter(global(),{state:'loading'},'s',read()).state).toBe('loading')
     expect(readFooter(global(),{state:'reconnecting'},'s',read()).state).toBe('reconnecting')

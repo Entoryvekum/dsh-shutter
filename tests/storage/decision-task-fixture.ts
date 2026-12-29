@@ -24,7 +24,7 @@ import { auditFixture } from '../preparation-record-fixture.js'
 /** Complete current-file source fixture. All initialization/raw/seal/context/summary/sample
  * facts use actual commands; response and token IO observations are controlled local values,
  * not assertions that a real model or Native encoded the scripted values. */
-export async function decisionTaskFixture(options:{count?:number;protectLast?:boolean;retention?:RetentionLevel;controls?:RequestControlOverrides;openTool?:boolean;session?:Session}={}) {
+export async function decisionTaskFixture(options:{originalText?:string;count?:number;protectLast?:boolean;retention?:RetentionLevel;controls?:RequestControlOverrides;openTool?:boolean;session?:Session}={}) {
   if(options.session!==undefined&&options.session.id!=='decision-source') throw new TypeError('Decision fixture Session has another actual identity')
   const directory=await mkdtemp(join(tmpdir(),'shutter-decision-task-')),paths=sessionPaths(await materializeStorageRoot(directory),'decision-source')
   const db=new DatabaseSync(paths.databasePath,{readBigInts:true,enableForeignKeyConstraints:true}),session=options.session??testSession(SessionId(paths.sessionId))
@@ -37,7 +37,7 @@ export async function decisionTaskFixture(options:{count?:number;protectLast?:bo
     const hash=Buffer.alloc(32,number).toString('base64url'),tag=createBlockStart(number,hash);hashes.push(hash)
     ordinary(session.append('user/message',tag,{surfaceOp:'append'}))
     if(number>count) break
-    user('original '+number)
+    user((options.originalText ?? 'original ')+number)
     if(number===1&&options.openTool) {
       const header=session.append('request/header',{reason:'initial',header:{config:{provider:'p',model:'m'}}});ordinary(header)
       const stream=new AssistantStreamAccumulator();stream.push({time:1,chunk:{type:'finish',reason:{kind:'tool-calls'}}})

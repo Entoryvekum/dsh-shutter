@@ -198,7 +198,7 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
     const { f, root } = await boot('model-retries')
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('model-retries'), agentOptions: route })
-      f.ctx.on('agent/request-error', async () => ({ kind: 'retry' }))
+      f.ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
       let attempts = 0
       vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
         f.adapter.requests.push(request)
@@ -219,7 +219,7 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
     const id = SessionId(`restart-${kind}`)
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: id, agentOptions: route })
-      agent.followup(input(kind === 'short' ? 'short history' : 'alpha beta gamma delta '.repeat(1400))); await agent.whenIdle()
+      agent.followup(input(kind === 'short' ? 'short history' : 'alpha beta gamma delta '.repeat(1700))); await agent.whenIdle()
       if (kind === 'sealed') { agent.followup(input('seal previous span')); await agent.whenIdle() }
       const sealed = (await blocks(f, agent)).filter(block => block.sealActivityId !== null)
       expect(sealed).toHaveLength(kind === 'sealed' ? 1 : 0)
@@ -247,7 +247,7 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
     const { f, root } = await boot('next-boundary')
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('next-boundary'), agentOptions: route })
-      const original = input('alpha beta gamma delta '.repeat(1400))
+      const original = input('alpha beta gamma delta '.repeat(1700))
       agent.followup(original); await agent.whenIdle()
       const first = starts(await lifecyclePrefix(f, agent))[0]!, before = (await lifecyclePrefix(f, agent))
       const parts = before.flatMap(event => {
@@ -327,7 +327,7 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
   it('preserves the first input through real preparation, all compression levels, restart and fork', async () => {
     const { f, root, options } = await boot('complete-lifecycle')
     let live: Fixture | undefined = f
-    const id = SessionId('complete-lifecycle'), large = 'alpha beta gamma delta '.repeat(1400)
+    const id = SessionId('complete-lifecycle'), large = 'alpha beta gamma delta '.repeat(1700)
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: id, agentOptions: route })
       const original = input(large)
@@ -346,14 +346,16 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
       expect(prepared.representation).toBe('raw'); expect(prepared.expiryActivityId).toBeNull()
       const prefix = await lifecyclePrefix(f, agent)
       for (const [index, representation] of (['reduced', 'minimal', 'hidden'] as const).entries()) {
-        agent.followup(input(large)); await agent.whenIdle()
+        // Advance past the previous representation's L1, L2 or L3 retention period.
+        const aging = representation === 'reduced' ? large : 'alpha beta gamma delta '.repeat(representation === 'minimal' ? 8_300 : 32_300)
+        agent.followup(input(aging)); await agent.whenIdle()
         f.ctx.shutter.requestRollover(agent.session)
         agent.followup(input(`apply ${representation}`)); await agent.whenIdle()
         const first = (await blocks(f, agent))[0]!, overview = await f.ctx.shutter.readOverview(agent.id)
         expect(first.representation).toBe(representation)
         expect(first.summary).toEqual(prepared.summary)
         if (representation === 'hidden') expect(first.rating).toBeNull()
-        else expect(first.rating!.retentionLevel).toBeGreaterThanOrEqual(1)
+        else expect(first.rating!.retentionLevel).toBe(representation === 'reduced' ? 2 : 3)
         expect(await archive(f, agent).fetchBlock({ number: 1, detail: 'raw' })).toEqual(raw)
         expect((await lifecyclePrefix(f, agent)).slice(0, prefix.length)).toEqual(prefix)
         expect(overview.statistics.completedCompressions).toBe(index + 1)
@@ -389,5 +391,5 @@ describe('standalone initial tag through the real DSH lifecycle', () => {
         await save(live, resumed, root, 'parent-continued'); await save(live, child, root, 'child-continued')
       } finally { await scope.dispose() }
     } finally { await live?.dispose() }
-  })
+  }, 120_000)
 })

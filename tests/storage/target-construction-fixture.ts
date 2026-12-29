@@ -15,7 +15,7 @@ import { materializeStorageRoot, sessionPaths } from '../../src/storage/core/pat
 import { acceptReplacement, adoptBefore, readPendingApplications } from '../../src/storage/maintenance/applications.js'
 import { buildReplacementCarrier } from '../../src/source/replacement-carrier.js'
 import { activityBasis, rawCut } from '../../src/storage/primitives.js'
-import type { ApplicationSource, ApplicationTarget } from '../../src/storage/maintenance/maintenance-types.js'
+import type { ApplicationSource, ApplicationTarget, DecisionChoice } from '../../src/storage/maintenance/maintenance-types.js'
 import type { RawCut, StorageRoot } from '../../src/storage/primitives.js'
 import type { ReconstructionFact, TargetReconstructionInput } from '../../src/storage/reconstruction/reconstruction-types.js'
 
@@ -93,7 +93,16 @@ export async function targetConstructionFixture(options: Parameters<typeof appli
         history: { measurementActivityId: source.before!.measurement.foregroundHistoryMeasurementActivityId } } : null })
   }
   function authorize() { const result = f.complete(); adoptBefore(f.db, f.reading(result.d)); return result }
-  return { ...f, events, material, target, receipt, authorize,
+  function authorizeFromReduced(choices: readonly DecisionChoice[]) {
+    const first = authorize()
+    for (const _target of f.input.targets) receipt(first.d)
+    const { task, history } = f.reducedTask()
+    const { d } = f.completeTask(task, choices)
+    const input = f.reading(d)
+    adoptBefore(f.db, { ...input, source: { ...input.source, history } })
+    return d
+  }
+  return { ...f, events, material, target, receipt, authorize, authorizeFromReduced,
     async close() {
       try { for (const db of targets) db.close(); await f.close(); await rm(directory, { recursive: true, force: true }) }
       finally { observation.mockRestore() }

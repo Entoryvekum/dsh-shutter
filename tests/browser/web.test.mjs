@@ -13,9 +13,19 @@ import {
 } from './fixture.mjs'
 
 const fork = 'Shutter · 在新对话中分支'
-const archive = { text: ' Browser archive words 01 ', repeat: 1100, chunkChars: 65536, delayMs: 0 }
+const archive = { text: ' Browser archive words 01 ', repeat: 1500, chunkChars: 65536, delayMs: 0 }
 const messages = (entry) => JSON.stringify(entry.request.messages)
 const activity = (page, stage) => page.locator('[data-shutter-stage="' + stage + '"]')
+// The page may render the answer before the session/event queue commits
+// turn/end. Observe the actual persisted boundary before comparing histories.
+async function settledTurns(f, id, expected) {
+  await until('turn/end accepted by Shutter', () => {
+    const turns = f.rows(id, "SELECT seq FROM raw_events WHERE eventType='turn/end'")
+    assert.ok(turns.length <= expected, 'Unexpected additional turn')
+    return turns.length === expected
+  })
+}
+
 async function assertChatOrder(before, row, after) {
   const ordered = await row.evaluate((node, [previous, next]) =>
     Boolean(previous.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) &&
@@ -186,7 +196,7 @@ test('Shutter Fork uses the clicked response, attaches to the workspace and isol
   await visible(button(page, '发送消息'))
   await statistics(page)
   await page.keyboard.press('Escape')
-  assert.equal(f.rows(parent, "SELECT seq FROM raw_events WHERE eventType='turn/end'").length, 2)
+  await settledTurns(f, parent, 2)
   const before = f.rows(parent, raw)
   const replies = f.rows(
     parent,
@@ -222,8 +232,8 @@ test('Shutter Fork uses the clicked response, attaches to the workspace and isol
 })
 
 test('Native pressure only compresses ordinary chats on the same Web preset and route', async (t) => {
-  // 151072 - 65536 output - 65536 headroom = 20000 tokens of native pressure budget.
-  const f = await fixture(t, { contextWindow: 151072 })
+  // DSH 0.4 caps pressure at the window less headroom, independent of output reservation.
+  const f = await fixture(t, { contextWindow: 1_000_000, pressureTokens: 20000 })
   const { page } = f
   for (const managed of [true, false]) {
     if (!managed) {
@@ -265,6 +275,25 @@ test('Native pressure only compresses ordinary chats on the same Web preset and 
   }
 })
 
+test('A model below the context-window requirement falls back visibly and keeps native compression', async (t) => {
+  const f = await fixture(t, { contextWindow: 151072, pressureTokens: 20000 })
+  const { page } = f
+  for (const [i, repeat] of [1000, 12000, 1].entries()) {
+    await f.configure({ foreground: { text: ['Anchor content ', 'Recent evidence ', 'Pressure probe.'][i], repeat, chunkChars: 500000, delayMs: 0 } })
+    await send(page, 'Window fallback step ' + i)
+    await visible(text(page, i + 1 + ' 轮 ' + (i + 1) + ' 步'))
+    await visible(button(page, '发送消息'))
+    if (i === 0) await visible(page.getByText(/模型上下文窗口为 151,072 token.*至少 1,000,000 token.*此对话将不受管理/))
+  }
+  const trace = await f.requests()
+  const foreground = trace.filter(entry => entry.kind === 'foreground')
+  assert.equal(foreground.length, 3)
+  assert.ok(trace.some(entry => entry.kind === 'native'))
+  assert.match(messages(foreground.at(-1)), /Native summary of the ordinary conversation/)
+  assert.doesNotMatch(messages(foreground.at(-1)), /shutter-block-start|Anchor content/)
+  assert.deepEqual(await f.databases(), [])
+})
+
 test('Ordinary /compact still replaces history immediately with the official summary', async (t) => {
   const f = await fixture(t)
   const { page } = f
@@ -283,7 +312,13 @@ test('Ordinary /compact still replaces history immediately with the official sum
   )
   assert.match(messages(trace[1]), /Ordinary evidence/)
   assert.match(messages(trace[2]), /Native summary of the ordinary conversation/)
-  assert.doesNotMatch(messages(trace[2]), /Ordinary evidence|shutter_block_start/)
+  // 0.4 explicitly quotes recent dialogue inside the checkpoint. The old
+  // turn must no longer be sent as an independent user message.
+  const next = trace[2].request.messages
+  const checkpoint = next.find((m) => JSON.stringify(m).includes('<compacted-summary>'))
+  assert.match(JSON.stringify(checkpoint), /<recent-messages>.*Ordinary evidence/)
+  assert.doesNotMatch(JSON.stringify(next.filter((m) => m !== checkpoint)), /Ordinary evidence/)
+  assert.doesNotMatch(messages(trace[2]), /shutter_block_start/)
   assert.deepEqual(await f.databases(), [])
 })
 
@@ -378,7 +413,7 @@ test('Managed /compact defers preparation until the next request and preserves b
   assert.equal(await activity(page, 'decision').count(), 0)
   await visible(activity(page, 'compression').getByText('上下文已压缩'))
   await statistics(page)
-  assert.equal(f.rows(id, "SELECT seq FROM raw_events WHERE eventType='turn/end'").length, 4)
+  await settledTurns(f, id, 4)
 })
 
 const indicator = (page, color, kind) =>
@@ -537,6 +572,65 @@ test('Automatic preparation stays active across a user stop, and later requests 
   assert.ok(markdown.includes('| ' + local + ' | ' + provider + ' |'))
 })
 
+test('An accepted global watch can end while the gateway and the same chat remain live', async (t) => {
+  const watches = []
+  let connections = 0
+  let hold = false
+  const f = await fixture(t, {
+    routeMux(socket) {
+      connections++
+      const peer = socket.connectToServer()
+      socket.onMessage((data) => {
+        const frame = JSON.parse(data)
+        if (frame.type === 'open' && frame.endpoint === 'shutterUI/watch') {
+          const { streamId } = frame
+          watches.push({
+            open: () => peer.send(data),
+            end() {
+              // Close just this subscription in both directions. The next snapshot must
+              // come from the real host, with no socket loss or page navigation.
+              peer.send(JSON.stringify({ type: 'cancel', streamId }))
+              socket.send(JSON.stringify({ type: 'end', streamId }))
+            },
+          })
+          if (hold) return
+        }
+        peer.send(data)
+      })
+    },
+  })
+  const { page } = f
+  await send(page, 'Keep the gateway connected')
+  await visible(text(page, 'Browser test reply.'))
+  await statistics(page)
+  await button(page, '详细状态').click()
+  await visible(text(modal(page), '原文长度'))
+  const initial = watches.length
+  const sockets = connections
+  hold = true
+  watches.at(-1).end()
+  await modal(page).waitFor({ state: 'detached' })
+  await until('replacement global watch', () => watches.length > initial)
+  if (!(await panel(page).isVisible())) await button(page, 'dsh-shutter 统计').click()
+  await visible(text(panel(page), '正在重连'))
+  assert.equal(await button(page, '详细状态').count(), 0)
+  hold = false
+  watches.at(-1).open()
+  await visible(text(panel(page), '正常运行'))
+  await page.keyboard.press('Escape')
+  await f.configure({ foreground: { text: 'Fresh after watch end.' } })
+  await send(page, 'Continue the same session')
+  await visible(text(page, 'Fresh after watch end.'))
+  await statistics(page)
+  await button(page, '详细状态').click()
+  const [first, second] = await f.requests()
+  assert.equal(second.sessionId, first.sessionId)
+  const count = f.rows(first.sessionId, 'SELECT COUNT(*) n FROM raw_events')[0].n
+  await visible(modal(page).getByText(new RegExp('^已保存 ' + count + ' 条事件，原文累计长度')))
+  assert.equal(watches.length, initial + 1)
+  assert.equal(connections, sockets)
+})
+
 async function networkFixture(t) {
   const sockets = []
   const f = await fixture(t, {
@@ -627,6 +721,59 @@ test('Losing the WebSocket during a pending approval neither answers it nor repl
   assert.equal(await approval.count(), 0)
 })
 
+test('Footer shows the corrected local context and the last real decision comparison until replacement', async (t) => {
+  const fixedCost = 100000
+  const tokenCorrection = 1.25
+  const f = await fixture(t, { fixedCost, tokenCorrection })
+  const { page } = f
+  await f.configure({ foreground: archive })
+  await send(page, 'Record this material.')
+  await visible(button(page, fork))
+  const id = (await f.requests())[0].sessionId
+  await force(page)
+  await f.configure({ foreground: { text: 'Ready for later.' } })
+  await send(page, 'Prepare this block.')
+  await visible(text(page, 'Ready for later.'))
+  await visible(activity(page, 'summary').getByText('异步摘要已完成'))
+  const check = async (kind, expected) => {
+    const [reading] = f.rows(id, `SELECT inputTokens FROM local_measurements WHERE kind='${kind}' ORDER BY activityId DESC LIMIT 1`)
+    await statistics(page)
+    await visible(text(panel(page), '本地上下文'))
+    await visible(text(panel(page), '压缩阈值已用'))
+    await visible(text(panel(page), 'hidden'))
+    const count = await page.evaluate(n => n.toLocaleString() + ' tokens',
+      Math.round(reading.inputTokens * tokenCorrection))
+    for (const [field, value] of [['contextTokens', count], ['decisionThreshold', expected]]) {
+      const metric = panel(page).locator('[data-shutter-stat="' + field + '"]')
+      await until(field + ' = ' + value, async () => (await metric.innerText()) === value)
+    }
+    await page.keyboard.press('Escape')
+    await panel(page).waitFor({ state: 'hidden' })
+  }
+  await check('context', '—')
+  await f.configure({ foreground: { text: 'Still waiting.' } })
+  await send(page, 'Wait a turn.')
+  await visible(text(page, 'Still waiting.'))
+  // One route, tier and candidate, unit hit/miss prices, flat quality curve. The
+  // next comparison includes these settlements, never its own later response.
+  const waiting = await until('settlement for the current candidate', async () => {
+    const [row] = f.rows(id, 'SELECT compressibleTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1')
+    return row?.compressibleTokenCalls > 0 && row.compressibleTokenCalls
+  })
+  await f.configure({ foreground: { text: 'Cost recorded.' } })
+  await send(page, 'Check the threshold.')
+  await visible(text(page, 'Cost recorded.'))
+  const percent = (100 * waiting * tokenCorrection / (0.9 * fixedCost)).toFixed(2) + '%'
+  await check('context', percent)
+  assert.equal(f.rows(id, 'SELECT * FROM decision_tasks').length, 0)
+  await force(page)
+  await f.configure({ decision: { representation: 'reduced' }, foreground: { text: 'Compressed.' } })
+  await send(page, 'Compress now.')
+  await visible(text(page, 'Compressed.'))
+  await visible(activity(page, 'compression').getByText('上下文已压缩'))
+  await check('after', '—')
+})
+
 test('Reopened hidden history is searchable from chat without reintroducing the original block', async (t) => {
   const f = await fixture(t)
   const { page } = f
@@ -640,12 +787,21 @@ test('Reopened hidden history is searchable from chat without reintroducing the 
   await visible(activity(page, 'summary').getByText('异步摘要已完成'))
   await force(page)
   await f.configure({
+    decision: { representation: 'reduced', level: 2 },
+    foreground: { text: ' Age the block.', repeat: 9000, chunkChars: 65536, delayMs: 0 },
+  })
+  await send(page, 'Reduce the old block')
+  await visible(activity(page, 'compression').getByText('上下文已压缩'))
+  await visible(page.getByText(/Age the block\. Age the block\./).last())
+  await force(page)
+  await f.configure({
+    preparation: { level: 4 },
     decision: { representation: 'hidden' },
     foreground: { text: 'Old block hidden.' },
   })
   await send(page, 'Hide the old block')
   await visible(text(page, 'Old block hidden.'))
-  await visible(activity(page, 'compression').getByText('上下文已压缩'))
+  await visible(activity(page, 'compression').last().getByText('上下文已压缩'))
   const trace = await f.requests()
   const id = trace[0].sessionId
   const block = () =>
@@ -655,9 +811,10 @@ test('Reopened hidden history is searchable from chat without reintroducing the 
   assert.doesNotMatch(messages(trace.at(-1)), /Nightjar archive|Browser archive words/)
   const next = await f.restart()
   await next.getByRole('treeitem', { name: /Saved test session/ }).click()
-  await visible(activity(next, 'compression').getByText('上下文已压缩'))
+  await visible(activity(next, 'compression').last().getByText('上下文已压缩'))
   await statistics(next)
-  await assertStats(next, { total: 1, processed: 1, hidden: 1, compressions: 1 })
+  await assertStats(next, { total: 2, processed: 2, hidden: 1, compressions: 2, decisionThreshold: '—' })
+  await visible(text(panel(next), 'hidden'))
   await button(next, '详细状态').click()
   await visible(text(modal(next), '已隐藏'))
   await next.keyboard.press('Escape')
@@ -818,7 +975,7 @@ test('Reloading a streaming chat keeps the real request and its single settlemen
   )
   assert.equal(messages(calls[1]).split('Stream survives navigation.').length, 2)
   assert.equal(f.rows(id, 'SELECT * FROM foreground_requests').length, 2)
-  assert.equal(f.rows(id, "SELECT seq FROM raw_events WHERE eventType='turn/end'").length, 2)
+  await settledTurns(f, id, 2)
 })
 
 test('Decision failure survives reload, accepts one answer across tabs and shows the saved economics', async (t) => {
@@ -908,6 +1065,27 @@ test('Decision failure survives reload, accepts one answer across tabs and shows
   await send(page, 'Follow the accepted decision')
   await visible(text(page, 'Healthy after decision.'))
   await statistics(page)
+  // Price all calls at the fixture's single tier, including the failed decision's input.
+  const bills = await until('all seven calls measured after retry', () => {
+    const rows = f.rows(id, `SELECT m.inputTokens + 2*(m.reasoningTokens + m.visibleOutputTokens) cost,
+      m.tierOrdinal, m.cacheRead, m.inputTokens, c.taskStartActivityId task,
+      s.startActivityId summary FROM local_measurements m
+      LEFT JOIN maintenance_calls c ON c.endActivityId=m.dependsOnActivityId
+      LEFT JOIN summary_batches s ON s.startActivityId=c.taskStartActivityId
+      WHERE m.kind='call'`)
+    return rows.length === 7 && rows
+  })
+  const attempt = bills.find((row) => row.task === failed.startActivityId)
+  assert.ok(attempt.inputTokens > 0)
+  assert.equal(attempt.cost, attempt.inputTokens)
+  assert.ok(bills.every((row) => row.cost !== null && row.tierOrdinal === 0 && row.cacheRead !== null))
+  const total = bills.reduce((sum, bill) => sum + bill.cost, 0)
+  const summary = bills.filter((bill) => bill.summary !== null)
+  assert.equal(summary.length, 1)
+  const ratio = (summary[0].cost / total * 100).toFixed(1)
+  await button(page, '详细状态').click()
+  await visible(text(modal(page), ratio + '%'))
+  await visible(text(modal(page), String(total)))
   assert.equal(f.rows(id, 'SELECT * FROM maintenance_instructions').length, 0)
   assert.equal(f.rows(id, 'SELECT * FROM replacement_receipts').length, 1)
   assert.deepEqual(
@@ -925,6 +1103,7 @@ test('The built-in Web Fork on managed history leaves the parent intact on rejec
   await visible(button(page, '发送消息'))
   const parent = (await f.requests())[0].sessionId
   const history = 'SELECT seq,eventHash FROM raw_events ORDER BY seq'
+  await settledTurns(f, parent, 1)
   const before = f.rows(parent, history)
   const sessions = (await f.workspace()).sessionIds
   await text(page, 'Browser test reply.').hover()
@@ -935,7 +1114,7 @@ test('The built-in Web Fork on managed history leaves the parent intact on rejec
   const { result } = await response.json()
   assert.equal(result.ok, false)
   assert.match(result.error.message, /Managed Session has no existing target guard/)
-  // 0.3 side conversations carry parentSession but still lack the guarded target.
+  // 0.4 side conversations carry parentSession but still lack the guarded target.
   const wire = response.request().postDataJSON()
   assert.equal(wire.payload.args.request.sessionId, parent)
   wire.payload.args.request.origin = 'side'
@@ -1202,7 +1381,7 @@ test('An accepted silence with a lost reply stays unconfirmed until the real upd
   await send(page, 'Summary source')
   await visible(button(page, fork))
   await force(page)
-  await f.configure({ preparation: { fail: 'Summary failed' }, foreground: { text: 'Continued.' } })
+  await f.configure({ preparation: { fail: 'Summary failed' }, foreground: { text: 'Continued.', pause: 'after-silence' } })
   await send(page, 'Accept silence')
   const approval = page.getByRole('alertdialog', { name: 'dsh-shutter 维护失败' })
   await visible(text(approval, '摘要撰写失败'))
@@ -1212,9 +1391,11 @@ test('An accepted silence with a lost reply stays unconfirmed until the real upd
   await f.whilePaused(async () => {
     const warning = approval.getByRole('alert')
     await loseAcceptedReply(f, endpoint, button(approval, '静默dsh-shutter'), warning)
-    await until('durable silence', () => instructions().some((row) => row.kind === 'silence'))
+    // The host has accepted silence and entered the next real model call. Hold its
+    // settlement until both read-only probes release SQLite's shared lock.
+    await f.paused('after-silence')
     const committed = instructions()
-    assert.equal(committed.length, 1)
+    assert.deepEqual(committed.map(row => row.kind), ['silence'])
     // A stale second choice cannot undo the first one. Now the host explicitly refuses it.
     const [refusal] = await Promise.all([
       page.waitForResponse(endpoint),
@@ -1223,6 +1404,7 @@ test('An accepted silence with a lost reply stays unconfirmed until the real upd
     assert.equal((await refusal.json()).result.error.code, 'gateway/bad-request')
     await visible(warning.filter({ hasText: '操作未提交' }))
     assert.deepEqual(instructions(), committed)
+    await f.release('after-silence')
   })
   await approval.waitFor({ state: 'hidden' })
   await visible(text(page, 'Continued.'))
@@ -1405,4 +1587,41 @@ test('A keep-only decision has one expandable row and no compression, including 
   assert.equal(f.rows(sessionId, 'SELECT * FROM decisions').length, 1)
   assert.equal(f.rows(sessionId, 'SELECT * FROM replacement_receipts').length, 0)
   assert.match(messages((await f.requests()).at(-1)), /Browser archive words/)
+})
+
+test('The standard Web preset delegates through subagent_fork with independent managed history', async (t) => {
+  const f = await fixture(t)
+  const { page } = f
+  await send(page, 'Parent evidence about a blue teapot.')
+  await visible(text(page, 'Browser test reply.'))
+  const parent = (await f.requests())[0].sessionId
+  await settledTurns(f, parent, 1)
+  await f.configure({
+    foreground: {
+      text: 'Delegation response.',
+      tool: {
+        sessionId: parent,
+        key: 'delegate',
+        name: 'subagent_fork',
+        arguments: { description: 'Check teapot', prompt: 'Report the colour of the teapot.' },
+      },
+    },
+  })
+  await send(page, 'Ask a child to check.')
+  const childRequest = await until('actual child generation on the standard preset', async () =>
+    (await f.requests()).find((e) => e.kind === 'foreground' && e.sessionId !== parent),
+  )
+  const child = childRequest.sessionId
+  assert.match(messages(childRequest), /Parent evidence about a blue teapot/)
+  assert.match(messages(childRequest), /Report the colour of the teapot/)
+  assert.match(messages(childRequest), /shutter-block-start/)
+  assert.deepEqual(f.rows(child, 'SELECT parentSessionId FROM session_metadata'), [{ parentSessionId: parent }])
+  await until('child settlement after the inherited call', () =>
+    f.rows(child, 'SELECT * FROM foreground_settlements').length >= 2,
+  )
+  assert.deepEqual((await f.databases()).sort(), [parent, child].sort())
+  await f.configure({ foreground: { text: 'Parent can still work.' } })
+  await send(page, 'Continue on the parent.')
+  await visible(text(page, 'Parent can still work.'))
+  assert.equal((await f.requests()).at(-1).sessionId, parent)
 })

@@ -1,4 +1,9 @@
-import { nextRepresentation, representationRank } from '../../maintenance/block.js'
+import {
+  decisionTransitionError,
+  minimumDecisionLevel,
+  nextRepresentation,
+  representationRank,
+} from '../../maintenance/block.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { validateBlockSample } from '../../economics/volume.js'
 import { isSuccessfulMaintenanceTermination } from '../../maintenance/maintenance-response.js'
@@ -7,7 +12,11 @@ import { readCurrentBlockProtection } from './block-protection.js'
 import type { CurrentBlockProtectionReader } from './block-protection.js'
 import { readBlockSample } from '../reads/reads.js'
 import { readCurrentBlockSources } from '../reads/block-current-sources.js'
-import { readCurrentQuality, readInputQualityBaseline } from '../accounting/quality-period.js'
+import {
+  readCurrentQuality,
+  readInputQualityBaseline,
+  readMeasurementCorrectionFields,
+} from '../accounting/quality-period.js'
 import { readMaintenanceTaskSource } from './task-sources.js'
 import { originalCallPrice } from '../accounting/prices.js'
 import { DomainCommandRejected, integer, text } from '../core/sql-domain.js'
@@ -148,6 +157,7 @@ export function readDecisionContextSource(
       basisActivityId: activityBasis(basis),
       dependsOnActivityId: activityId(depends),
       inputTokens: integer(row.inputTokens),
+      ...readMeasurementCorrectionFields(database, id),
       foregroundHistoryMeasurementActivityId: history,
       baselineMeasurementActivityId: activityId(integer(row.baselineMeasurementActivityId)),
     },
@@ -475,7 +485,6 @@ function readDecisionCompletionTargets(
     throw new DomainCommandRejected('Decision choices must cover every fixed target exactly once')
   assertAvailableTargets(database, input.choices)
   const protection = readCurrentBlockProtection(database)
-  const representations = ['raw', 'reduced', 'minimal', 'hidden']
   return selected.map((target, index) => {
     const original = {
       blockNumber: blockNumber(integer(target.blockNumber)),
@@ -487,12 +496,18 @@ function readDecisionCompletionTargets(
       throw new DomainCommandRejected(
         'Decision choice does not match its original complete block identity',
       )
+    const issue = decisionTransitionError(
+      accepted.interval.sample.sourceRepresentation,
+      choice.targetRepresentation,
+    )
+    if (issue) throw new DomainCommandRejected(issue)
+    // Only new choices use the current minima. Replaying a completed task reads its original ratings.
     if (
-      representations.indexOf(choice.targetRepresentation) <
-      representations.indexOf(accepted.interval.sample.sourceRepresentation)
+      choice.targetRepresentation !== 'hidden' &&
+      choice.retentionLevel < minimumDecisionLevel[choice.targetRepresentation]
     )
       throw new DomainCommandRejected(
-        'Decision choice cannot restore a more detailed representation',
+        `Decision rating below the minimum for ${choice.targetRepresentation}`,
       )
     return { choice, interval: accepted.interval }
   })

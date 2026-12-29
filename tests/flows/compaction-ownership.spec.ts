@@ -13,7 +13,7 @@ async function mount(f: Host) {
     {
       id: 'native',
       name: import.meta.resolve('@deepseek-ai/dsh-compaction-basic'),
-      config: { headroomTokens: 1024, maxTokens: 512, auto: true },
+      config: { headroomTokens: 992_832, retainTokens: 1290, maxTokens: 512, auto: true },
     },
   ])
   await f.ctx.loader.await()
@@ -108,15 +108,16 @@ it('only managed agents override /compact and unloading restores the official ha
 const inputs = ['anchor '.repeat(2500), 'evidence '.repeat(8000), 'third', 'fourth', 'fifth']
 const summary = 'Native checkpoint for the earlier exchange.'
 
-async function conversation(f: Host, managed: boolean, afterUnload = false) {
-  const sessionId = SessionId(managed ? 'managed-pressure' : afterUnload ? 'unloaded' : 'native-pressure')
+async function conversation(f: Host, mode: 'managed' | 'ordinary' | 'unloaded' | 'window-fallback') {
+  const managed = mode === 'managed'
+  const sessionId = SessionId(mode + '-pressure')
   const handle = await f.ctx.agents.create({
     sessionId,
     agentOptions: { provider: 'startup-test', model: 'fixed' },
   })
   const { agent } = handle
   try {
-    if (!managed && !afterUnload) f.ctx.shutter.setAdmissionEnabled(agent.session, false)
+    if (mode === 'ordinary') f.ctx.shutter.setAdmissionEnabled(agent.session, false)
     for (const text of inputs) {
       const offset = f.adapter.requests.length
       agent.followup(maintenanceInput(text))
@@ -142,6 +143,12 @@ async function conversation(f: Host, managed: boolean, afterUnload = false) {
       expect(events.some((e) => e.type === 'compaction/summary')).toBe(true)
       expect(last).toContain(summary)
       expect(last).not.toContain('anchor anchor')
+      if (mode === 'window-fallback') {
+        expect(f.ctx.shutter.readAdmissionStatus(agent.session)).toEqual({ kind: 'ordinary' })
+        expect(f.ctx.shutterUI.snapshot().priceWarnings).toMatchObject([{
+          message: expect.stringContaining('999,999'),
+        }])
+      }
     }
   } finally {
     await handle.dispose()
@@ -160,7 +167,7 @@ it.for(['before', 'after'] as const)(
         provider,
         id,
         name: id,
-        context: { contextWindow: 8192 },
+        context: { contextWindow: 1_000_000 },
         defaultMaxTokens: 128,
       }))
       const stream = f.adapter.stream.bind(f.adapter)
@@ -171,16 +178,84 @@ it.for(['before', 'after'] as const)(
         yield { type: 'block-end', index: 0, block: { type: 'text', text: summary } }
         yield { type: 'finish', reason: { kind: 'stop' } }
       })
-      await conversation(f, true)
+      await conversation(f, 'managed')
       expect(calls).toBe(0)
-      await conversation(f, false)
+      await conversation(f, 'ordinary')
       expect(calls).toBeGreaterThan(0)
       const prior = calls
       await toggleShutter(f, false)
-      await conversation(f, false, true)
+      await conversation(f, 'unloaded')
       expect(calls).toBeGreaterThan(prior)
     } finally {
       await f.dispose()
     }
   },
 )
+
+it('preserves native automatic compression when first input falls back for a model below one million tokens', async () => {
+  const f = await nativeLifecycleFixture('window-native-fallback')
+  try {
+    await mount(f)
+    vi.spyOn(f.adapter, 'resolveModel').mockImplementation(async (provider, id) => ({
+      provider, id, name: id, context: { contextWindow: 999_999 }, defaultMaxTokens: 128,
+    }))
+    const stream = f.adapter.stream.bind(f.adapter)
+    vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
+      if (request.purpose !== 'compaction') return yield* stream(request)
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: summary } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })
+    await conversation(f, 'window-fallback')
+  } finally { vi.restoreAllMocks(); await f.dispose() }
+})
+
+it('keeps native request-finish recovery for ordinary sessions alone after a fitted output cap', async () => {
+  const f = await nativeLifecycleFixture('compaction-finish')
+  try {
+    await mount(f)
+    const stream = f.adapter.stream.bind(f.adapter)
+    const native: string[] = []
+    let cut = false
+    vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
+      if (request.purpose === 'compaction') {
+        native.push(request.model)
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: summary } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } else if (cut) {
+        cut = false
+        yield { type: 'text-delta', index: 0, text: 'partial output' }
+        yield { type: 'finish', reason: { kind: 'max-tokens', maxTokens: 128 } }
+      } else yield* stream(request)
+    })
+    for (const managed of [true, false]) {
+      const handle = await f.ctx.agents.create({
+        sessionId: SessionId('finish-' + managed),
+        agentOptions: { provider: 'startup-test', model: 'fixed' },
+      })
+      const agent = handle.agent
+      try {
+        f.ctx.shutter.setAdmissionEnabled(agent.session, managed)
+        for (const text of ['anchor '.repeat(2100), 'later '.repeat(1500)]) {
+          agent.followup(maintenanceInput(text))
+          await agent.whenIdle()
+        }
+        expect(native).toHaveLength(0)
+        cut = true
+        agent.followup(maintenanceInput('end this attempt at the fitted cap'))
+        await agent.whenIdle()
+        expect(cut).toBe(false)
+        expect(native.length > 0).toBe(!managed)
+        agent.followup(maintenanceInput('continue after the cut'))
+        await agent.whenIdle()
+        expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('continue after the cut')
+        const events = await lifecyclePrefix(f, agent)
+        expect(events.some(e => e.type === 'compaction/summary')).toBe(!managed)
+        if (managed) await f.settleForeground(agent)
+      } finally {
+        await handle.dispose()
+      }
+    }
+  } finally {
+    await f.dispose()
+  }
+})

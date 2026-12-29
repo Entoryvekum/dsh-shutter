@@ -32,7 +32,7 @@ function raw(db: DatabaseSync, type = 'user/message', result: number | null = nu
 function routeAndPrice(db: DatabaseSync): number {
   db.exec("INSERT INTO routes VALUES (1,'provider','model')")
   const id = activity(db,'price-adoption')
-  db.prepare('INSERT INTO price_adoptions VALUES (?,1,0.1)').run(id)
+  db.prepare('INSERT INTO price_adoptions VALUES (?,1,0.1,NULL)').run(id)
   db.prepare('INSERT INTO price_tiers VALUES (?,0,0,0.001,0.002,0.003)').run(id)
   db.prepare('INSERT INTO price_tiers VALUES (?,1,100,0.002,0.004,0.005)').run(id)
   return id
@@ -90,11 +90,11 @@ function decision(db: DatabaseSync): { source: number; history: number; task: nu
 }
 
 describe('complete current session schema', () => {
-  it('creates all 52 tables with immediate foreign keys and no old-format completion wrappers', () => {
+  it('creates all 53 tables with immediate foreign keys and no old-format completion wrappers', () => {
     const db = database()
     expect(() => validateSessionSchema(db)).not.toThrow()
     const names = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND substr(name,1,7)!='sqlite_'").all().map(row => row.name)
-    expect(names).toHaveLength(52)
+    expect(names).toHaveLength(53)
     for (const forbidden of ['observations','snapshots','fork_inputs','fork_acceptances','child_creation_completions','compression_inputs','quality_state']) expect(names).not.toContain(forbidden)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(() => db.exec('INSERT INTO block_sources VALUES (1,0)')).toThrow()

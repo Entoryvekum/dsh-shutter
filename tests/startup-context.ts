@@ -1,14 +1,14 @@
 import { nativeArtifacts } from './fixtures/native-artifacts.mjs'
 import { maintenanceTask } from './maintenance-context.js'
 import { readPreparationHints } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RolloverTolerance } from '../src/maintenance/preparation-schedule.js'
 import type { RuntimePrices } from '../src/runtime/runtime-prices.js'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -18,6 +18,9 @@ import '../src/runtime/startup.js'
 
 /** Fixed successful stream for exercising the real agent driver without HTTP. */
 export class StartupTestAdapter extends LlmAdapter {
+  override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+  }
   readonly requests: GenerateOptions[] = []
   readonly maintenanceRequests: GenerateOptions[] = []
 
@@ -29,7 +32,7 @@ export class StartupTestAdapter extends LlmAdapter {
       const { kind, instruction } = maintenanceTask(options)!
       if (kind === 'preparation') {
         const records = readPreparationHints(instruction).flatMap(({ id, hash, source_units }) =>
-          auditFixture(
+          summaryRecords(
             id,
             hash,
             'Prepared detailed test summary.',
@@ -57,7 +60,7 @@ export class StartupTestAdapter extends LlmAdapter {
             id: target.id,
             hash: target.hash,
             representation,
-            ...(representation === 'hidden' ? {} : { rating: { retentionLevel: 1 } }),
+            ...(representation === 'hidden' ? {} : { rating: { retentionLevel: representation === 'minimal' ? 3 : 2 } }),
           }
         },
       )

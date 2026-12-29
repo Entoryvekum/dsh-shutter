@@ -116,7 +116,7 @@ describe('configured DSH lifecycles through the real Loader', () => {
       expect(agent).toBe(handle.agent)
       await probe.requested; await agent.whenIdle()
       agent.model.select({ provider: 'startup-test', model: 'fixed' })
-      const large = 'alpha beta gamma delta '.repeat(1_400)
+      const large = 'alpha beta gamma delta '.repeat(1_700)
       for (const text of [large, 'release the first complete original block']) { agent.followup(input(text)); await agent.whenIdle() }
       f.ctx.shutter.requestRollover(agent.session)
       agent.followup(input('accept the real prepared result before aging')); await agent.whenIdle()

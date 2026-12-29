@@ -1,14 +1,14 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CallInputMaterial } from '../call/call-input-reconstruction.js'
-import { DEFAULT_CONTEXT_QUALITY_POLICY } from '../economics/context-quality.js'
+import { isContextExhausted } from '../economics/context-quality.js'
 import { summaryBatches } from './summary-batches.js'
 import { waitForExecution } from './execution.js'
 import { MaintenanceTaskFailure } from '../maintenance/maintenance-task-failure.js'
 import type { MaintenanceRetryResult } from '../maintenance/maintenance-events.js'
 import {
   createRequestControlOverrides,
+  parseRequestControlOverrides,
   captureMeterControls,
-  fixMeterSource,
   nativeRequestControls,
 } from '../call/request-controls.js'
 import type { FixedSourceRequestControls } from '../call/request-controls.js'
@@ -392,7 +392,7 @@ export class ManualMaintenanceRecovery {
       loggedHeader: agent.session.requestHeader(),
       loggedToolHistory: agent.session.toolHistory(),
     }
-    const logged = fixMeterSource(controls, historical, this.intake.effortMapping)
+    const logged = this.intake.fixContextControls(controls, historical)
     const native = nativeRequestControls(captureMeterControls(logged))
     const overrides = createRequestControlOverrides(logged)
     const captured = this.intake.captureContext(rawEnd, [])
@@ -408,7 +408,10 @@ export class ManualMaintenanceRecovery {
         signal,
       )
       this.sourceWindow.trimOriginals(capture, clock)
-      return reading.inputTokens >= DEFAULT_CONTEXT_QUALITY_POLICY.limitTokens
+      return isContextExhausted(
+        reading.inputTokens,
+        parseRequestControlOverrides(reading.controlOverrides)?.tokenCorrection,
+      )
         ? 'exhausted'
         : accepted.contextMeasurementActivityId
     })()

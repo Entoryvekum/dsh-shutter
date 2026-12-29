@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { PREPARATION_TOKEN_THRESHOLD } from '../../economics/volume.js'
+import { correctedTokens, correctedDelta } from '../../economics/token-correction.js'
+import { measurementCorrection } from '../accounting/quality-period.js'
+import { initialSummaryIndex } from '../../economics/volume.js'
 import { readContextControls } from '../accounting/context-source.js'
 import type {
   AcceptedQualityMeasurement,
@@ -23,11 +25,12 @@ export function readSummaryBatchTargets(
 ): SummaryBatchTargets {
   const blocks = database
     .prepare(
-      `SELECT b.number,b.sealActivityId,b.volumeMeasurementActivityId,
+      `SELECT b.number,b.sealActivityId,b.volumeMeasurementActivityId,context.contextTokenCorrection,
        sample.rawContextTokens-sample.hiddenContextTokens AS volume
      FROM blocks AS b INDEXED BY blocks_missing_summary LEFT JOIN block_measurements AS sample
        ON sample.activityId=b.volumeMeasurementActivityId AND sample.blockNumber=b.number
          AND sample.ratingActivityId IS NULL
+     LEFT JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId
      WHERE b.sealActivityId IS NOT NULL AND b.sealActivityId>? AND b.sealActivityId<=? AND b.summaryActivityId IS NULL
      ORDER BY b.number`,
     )
@@ -38,7 +41,7 @@ export function readSummaryBatchTargets(
     initialBatch || blocks.some((row) => row.volumeMeasurementActivityId === null)
       ? database
           .prepare(
-            `SELECT activityId,basisActivityId,inputTokens FROM local_measurements
+            `SELECT activityId,basisActivityId,inputTokens,contextTokenCorrection FROM local_measurements
      WHERE kind='context' AND foregroundHistoryMeasurementActivityId IS NOT NULL
        AND basisActivityId BETWEEN ? AND ? AND activityId<=? AND activityId>?
      ORDER BY basisActivityId,activityId`,
@@ -54,7 +57,9 @@ export function readSummaryBatchTargets(
   let cursor = 0
   let start = 0
   if (initialBatch) {
-    cursor = contexts.findIndex((row) => integer(row.inputTokens) >= PREPARATION_TOKEN_THRESHOLD)
+    cursor = initialSummaryIndex(contexts, (row) =>
+      correctedTokens(integer(row.inputTokens), measurementCorrection(row.contextTokenCorrection)),
+    )
     if (cursor < 0) return { initial: null, pending: [] }
     const { context } = readDecisionContextSource(
       database,
@@ -78,7 +83,13 @@ export function readSummaryBatchTargets(
       sealActivityId: activityId(integer(row.sealActivityId)),
     }
     if (row.volumeMeasurementActivityId !== null)
-      return { ...target, volume: signedInteger(row.volume) }
+      return {
+        ...target,
+        volume: correctedDelta(
+          signedInteger(row.volume),
+          measurementCorrection(row.contextTokenCorrection),
+        ),
+      }
     while (
       cursor < contexts.length &&
       integer(contexts[cursor]!.basisActivityId) < target.sealActivityId

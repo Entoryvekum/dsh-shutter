@@ -1,7 +1,7 @@
 import { ContextMeter } from '../../src/measurement/context-meter.js'
 import { nativeArtifacts } from '../fixtures/native-artifacts.mjs'
 import { sentContext, unpricedResponse } from '../economic-reference.js'
-import { auditFixture } from '../preparation-record-fixture.js'
+import { summaryRecords } from '../preparation-record-fixture.js'
 import { requestedBlocks } from '../preparation-hints.js'
 import { decisionJsonChunks } from '../decision-json-fixture.js'
 import { expect, it } from 'vitest'
@@ -31,8 +31,8 @@ async function* choose(request: GenerateOptions): AsyncGenerator<StreamChunk> {
   const decisions = targets.map(({ id, hash }) => ({
     id,
     hash,
-    representation: id === 1 ? 'raw' : 'minimal',
-    rating: { retentionLevel: id === 1 ? 4 : 1 },
+    representation: id === 1 ? 'raw' : 'reduced',
+    rating: { retentionLevel: id === 1 ? 4 : 3 },
   }))
   yield {
     type: 'block-end',
@@ -45,6 +45,7 @@ async function* choose(request: GenerateOptions): AsyncGenerator<StreamChunk> {
 it('declines a shorter but uneconomic subset, keeps its original waiting through restart and authorizes a later decision', async () => {
   const options = { seedRepetitions: 6000, fixedCost: 240000 }
   let f = await fixture(options)
+  const comparison = () => f.ctx.shutterUI.snapshot().footers.find(row => row.owner === f.agent.id)?.comparison
   const prepared = Promise.withResolvers<void>()
   const stop = f.ctx.on('shutter/maintenance-settled', (op) => {
     if (op.reference.kind === 'summary' && op.session === f.agent.session) prepared.resolve()
@@ -71,7 +72,7 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     expect(rejected.force).toBe(false)
     expect(rejected.choices.map((choice) => choice.targetRepresentation)).toEqual([
       'raw',
-      'minimal',
+      'reduced',
     ])
     expect(rejected.plan!.inputTokens).toBeLessThan(
       (await f.overview()).quality.current!.inputTokens,
@@ -88,9 +89,13 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     expect(block.candidateMeasurementActivityId).not.toBeNull()
     expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('UNIQUE RAW BLOCK 2')
     const before = await f.overview()
+    // The entry comparison covered both candidates, before the model renewed one.
+    expect(comparison()!.benefit).toBeGreaterThan(0.9 * options.fixedCost)
+    expect(comparison()!.contextMeasurementActivityId).toBe(before.quality.current!.activityId)
     expect(before.waiting.Hkv.amount).toBe(rejected.amounts.Hkv.amount! + original)
     await f.dispose()
     f = await fixture({ ...options, root: f.root, resume: true })
+    expect(comparison()).toBeUndefined()
     expect(await decision(f, 0)).toEqual(rejected)
     expect((await f.overview()).waiting).toEqual(before.waiting)
     expect((await f.blocks())[1]!.candidateMeasurementActivityId).toBe(
@@ -102,6 +107,11 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     while (waiting <= 0.9 * options.fixedCost) {
       await f.generate('keep the second raw block for one more turn')
       await f.settleForeground(f.agent)
+      expect(comparison()).toEqual({
+        contextMeasurementActivityId: (await f.overview()).quality.current!.activityId,
+        benefit: waiting,
+        threshold: 0.9 * options.fixedCost,
+      })
       waiting += original
       expect((await f.overview()).waiting.Hkv.amount).toBe(waiting)
       expect(f.replacements()).toEqual([])
@@ -111,18 +121,19 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     await f.settleForeground(f.agent)
     expect(await f.decisions()).toHaveLength(2)
     const accepted = await decision(f, 1)
-    expect(accepted.choices.map((choice) => choice.targetRepresentation)).toEqual(['minimal'])
+    expect(accepted.choices.map((choice) => choice.targetRepresentation)).toEqual(['reduced'])
     expect(accepted.force).toBe(false)
     expect(accepted.amounts.Hkv.amount).toBe(waiting)
     expect(accepted.authorizedBlockNumbers).toEqual([2])
     expect(f.replacements()).toHaveLength(1)
+    expect(comparison()).toBeUndefined()
     await f.generate('after the economic decision')
     await f.settleForeground(f.agent)
     for (const request of f.adapter.requests.slice(-2)) {
       const sent = JSON.stringify(request.messages)
       expect(sent).toContain('UNIQUE RAW BLOCK 1')
       expect(sent).not.toContain('UNIQUE RAW BLOCK 2')
-      expect(sent).toContain('Public memory.')
+      expect(sent).toContain('Prepared public Runtime summary.')
     }
   } finally {
     stop()
@@ -148,6 +159,8 @@ it('only a returning route with an uncached block and a miss premium triggers th
       f.selectModel(route)
       await f.generate('establish a short prefix for ' + route)
     }
+    const prior = sentContext(f.adapter.requests[1]!)
+    expect(JSON.stringify(prior.messages)).toContain('establish a short prefix for costly')
     await f.seed(2)
     await ready.promise
     f.selectModel('cheap')
@@ -170,6 +183,26 @@ it('only a returning route with an uncached block and a miss premium triggers th
     expect(result.amounts.Hquality.amount).toBe(0)
     expect(result.amounts.J.status).toBe('not-applicable')
     expect(result.uncachedTargets.map((t) => t.classification)).toEqual(['cached', 'cached'])
+    // The earlier costly request ends inside block 1. Verify the actual prefix
+    // independently of the new decision's cache reference. Only block 2 is fully cold.
+    const meter = new ContextMeter(nativeArtifacts.meter)
+    try {
+      const pair = await meter.inspect({
+        inputs: [
+          { id: 'prior', context: prior, blocks: [] },
+          { id: 'now', context: sentContext(f.adapter.requests.at(-1)!), blocks: [] },
+        ],
+        comparisons: [{ id: 'prefix', left: 'prior', right: 'now' }],
+      })
+      const prefix = pair.comparisons[0]!.sharedPrefixTokens
+      expect(prefix).toBeGreaterThan(result.uncachedTargets[0]!.rangeStart)
+      expect(prefix).toBeLessThan(result.uncachedTargets[0]!.rangeEnd)
+      expect(prefix).toBeLessThanOrEqual(result.uncachedTargets[1]!.rangeStart)
+    } finally {
+      await meter.dispose()
+    }
+    const precheck = f.ctx.shutterUI.snapshot().footers.find(row => row.owner === f.agent.id)?.comparison
+    expect(precheck?.benefit).toBe(coldSaving)
     expect(result.amounts.Bnow.amount).toBe(0)
     expect(result.amounts.Kcache.amount).toBeGreaterThan(50000)
     expect(result.authorizedBlockNumbers).toEqual([])
@@ -231,7 +264,7 @@ async function balancedReports(f: Host, meter: ContextMeter) {
 }
 
 it('retains an unpriced contribution when the final decision selects only the positive half of a cancelling pair', async () => {
-  const f = await fixture({ seedRepetitions: 800 })
+  const f = await fixture({ seedRepetitions: 950 })
   const meter = new ContextMeter(nativeArtifacts.meter)
   try {
     await f.seed(2)
@@ -240,7 +273,7 @@ it('retains an unpriced contribution when the final decision selects only the po
     f.setHook(async (request, kind) => {
       if (kind !== 'preparation') return
       const records = requestedBlocks(request).flatMap((t) =>
-        auditFixture(t.id, t.hash, t.id === 1 ? 'short report' : long, 'brief', 0, t.source_units),
+        summaryRecords(t.id, t.hash, t.id === 1 ? 'short report' : long, 'brief', 0, t.source_units),
       )
       return (async function* (): AsyncGenerator<StreamChunk> {
         yield {

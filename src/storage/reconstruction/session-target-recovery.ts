@@ -1,3 +1,4 @@
+import type { CollectedReconstructionSource } from './reconstruction-collector.js'
 import type { SessionHeader, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {
   SessionHandle,
@@ -10,6 +11,7 @@ import type { SessionInitializationRead } from './session-initialization-types.j
 import type { FileResource } from '../core/file-resource.js'
 import {
   classifySessionFiles,
+  syncConstructedSessionTarget,
   completeRecoveryHandoff,
   discardRecoveryProduct,
   moveDatabaseToRecovery,
@@ -34,6 +36,8 @@ import { SESSION_READ_NOT_INITIALIZED } from '../core/store-types.js'
 import type { ActivityId, RawCut } from '../primitives.js'
 import type { HeldTargetGuard } from '../core/store-types.js'
 import type { StoreClosure } from '../core/file-resource.js'
+
+type CollectParent = (signal: AbortSignal) => Promise<CollectedReconstructionSource>
 
 /** This operation's detached public read, not a published runtime or a live Store lease.
  * The same initializer must accept [acceptedRawEnd,D) before installing its real feed/runtime. */
@@ -75,6 +79,7 @@ class RecoveryFiles implements FileResource<RecoveredSessionTarget> {
     private readonly meterSignature: string,
     signal: AbortSignal | undefined,
     private readonly material: SessionInitializationRead | undefined,
+    private readonly collectParent: CollectParent | undefined,
   ) {
     this.result = this.returned.promise
     this.closed = this.exited.promise
@@ -306,15 +311,31 @@ class RecoveryFiles implements FileResource<RecoveredSessionTarget> {
     return { difference, beforeEnrollmentRawEnd }
   }
 
+  /** A single Fork transaction establishes the inherited prefix. A complete
+   * child always takes ordinary recovery, even after interrupted setup. */
+  private async initializeSubagent(collect: CollectParent): Promise<RecoveredSessionTarget> {
+    const body = await this.readBody()
+    const { input } = await collect(this.cancellation)
+    this.admit()
+    const options = { guard: this.guard, meterSignature: this.meterSignature }
+    const prepared = prepareTargetConstruction(options, input)
+    const constructed = await this.use(() => openTargetConstruction(options, prepared))
+    await this.use(() => syncConstructedSessionTarget(options, constructed))
+    return { ...body, acceptedRawEnd: input.boundary.C, unchangedSource: null }
+  }
+
   private async recover(): Promise<RecoveredSessionTarget> {
     const options = { guard: this.guard, meterSignature: this.meterSignature }
     const classification = await this.use(() =>
       classifySessionFiles({ ...options, access: 'recover-in-place' }),
     )
-    if (classification.kind !== 'target')
+    if (classification.kind !== 'target') {
+      if (classification.kind !== 'needs-recovery' && this.collectParent)
+        return this.initializeSubagent(this.collectParent)
       throw Object.assign(new Error('Recovery requires an already initialized Session target'), {
         code: SESSION_READ_NOT_INITIALIZED,
       })
+    }
     const body = await this.readBody()
     const D = body.read.events.length
     let authority: SessionFileSource = classification.source
@@ -428,6 +449,7 @@ export function recoverOwnedSessionTarget(
   owner: OwnerCoordinator,
   input: { readonly meterSignature: string; readonly material?: SessionInitializationRead },
   signal?: AbortSignal,
+  collectParent?: CollectParent,
 ): Promise<RecoveredSessionTarget> {
   if (
     (Object.keys(input).sort().join(',') !== 'meterSignature' &&
@@ -443,6 +465,15 @@ export function recoverOwnedSessionTarget(
     throw new Error('Recovery persistence identity mismatch')
   const meterSignature = input.meterSignature
   return owner.runExclusiveFiles(
-    (guard) => new RecoveryFiles(owner, guard, persistence, meterSignature, signal, input.material),
+    (guard) =>
+      new RecoveryFiles(
+        owner,
+        guard,
+        persistence,
+        meterSignature,
+        signal,
+        input.material,
+        collectParent,
+      ),
   )
 }

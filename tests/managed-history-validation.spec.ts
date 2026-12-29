@@ -74,7 +74,7 @@ async function exactInput(meter: ContextMeter, before: readonly Message[], token
 }
 
 describe('managed reattachment request history from actual SDK events', () => {
-  it.each([4_000, 4_001].flatMap(tokens => ['message', 'same-step attempts'].map(settlement => ({ tokens, settlement }))))(
+  it.each([6_000, 6_001].flatMap(tokens => ['message', 'same-step attempts'].map(settlement => ({ tokens, settlement }))))(
     'proves only the strict $tokens boundary with real $settlement', async ({ tokens, settlement }) => {
       const f = await lifecycleFixture('missed-request-native', true, { hmr: true })
       const meter = new ContextMeter(options)
@@ -96,7 +96,7 @@ describe('managed reattachment request history from actual SDK events', () => {
             yield { type: 'finish', reason: { kind: 'error', failure: { code: 'network', message: 'Real controlled failed attempt' } } }
           } else yield { type: 'finish', reason: { kind: 'stop' } }
         })
-        if (settlement === 'same-step attempts') stopRetry = f.ctx.on('agent/request-error', async ({ agent: current }, next) => current === agent ? { kind: 'retry' } : next())
+        if (settlement === 'same-step attempts') stopRetry = f.ctx.on('agent/request-finish', async ({ agent: current, reason }, next) => reason.kind === 'error' && current === agent ? { kind: 'retry' } : next())
         agent.followup(big); await agent.whenIdle()
         const gap = await lifecyclePrefix(f, agent)
         expect(await count(meter, originals(gap))).toBe(tokens)
@@ -109,7 +109,7 @@ describe('managed reattachment request history from actual SDK events', () => {
         const before = await lifecyclePrefix(f, agent)
         await toggle(f, true)
         const failure = status(f, agent)?.failure?.cause
-        if (tokens === 4_001) {
+        if (tokens === 6_001) {
           expect(failure).toMatchObject({ message: 'Managed Session crossed a request without its required block end tag' })
           expect(f.ctx.shutterUI.snapshot().publishedSessionIds).not.toContain(agent.id)
           await toggle(f, false); await toggle(f, true)
@@ -129,7 +129,7 @@ describe('managed reattachment request history from actual SDK events', () => {
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('actual-before-request-cancel'), agentOptions: route })
       agent.followup(input('tiny original')); await agent.whenIdle()
-      const base = await lifecyclePrefix(f, agent), big = await exactInput(meter, originals(base), 4_001)
+      const base = await lifecyclePrefix(f, agent), big = await exactInput(meter, originals(base), 6_001)
       await toggle(f, false)
       response = vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request: GenerateOptions): AsyncIterable<StreamChunk> {
         f.adapter.requests.push(request); yield { type: 'finish', reason: { kind: 'stop' } }
@@ -186,7 +186,7 @@ describe('managed reattachment request history from actual SDK events', () => {
     } finally { permit.resolve(); if (running !== undefined) await Promise.allSettled([running]); response?.mockRestore(); await f.dispose() }
   }, 30_000)
 
-  it.each([30, 4_001])('rejects a real end→body of %s tokens before repairing or publishing', async tokens => {
+  it.each([30, 6_001])('rejects a real end→body of %s tokens before repairing or publishing', async tokens => {
     const f = await lifecycleFixture('missed-request-gap', true, { hmr: true }), meter = new ContextMeter(options)
     const entered = Promise.withResolvers<void>(), permit = Promise.withResolvers<void>(), withdrawn = Promise.withResolvers<void>()
     let seal: ReturnType<typeof vi.spyOn> | undefined, response: ReturnType<typeof vi.spyOn> | undefined

@@ -1,3 +1,6 @@
+import { observeDeletions } from './session-deletion.js'
+import { subagentSeed } from './subagent-fork.js'
+import type { SubagentSeed } from './subagent-fork.js'
 import { bindReplayData } from '../source/session-source-material.js'
 import type { EffortMapping } from '../call/reasoning-effort.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,6 +19,10 @@ import { readShutterReplacement } from '../source/replacement-carrier.js'
 import { ExecutionOwner, waitForExecution } from './execution.js'
 import { ManagedSessionRuntime } from './managed-session-runtime.js'
 import { readRuntimePrice } from './runtime-prices.js'
+import {
+  readContextWindowRejection,
+  RuntimeContextWindowUnavailable,
+} from './model-context-window.js'
 import type { RuntimePrices } from './runtime-prices.js'
 import type { RolloverTolerance } from '../maintenance/preparation-schedule.js'
 import { shutterSystemPrompt } from '../authored-prompts.js'
@@ -136,9 +143,16 @@ interface SessionOccurrence {
   readonly stopping: AbortController
   admission: 'unknown' | 'pending' | 'enrolling' | 'managed' | 'ordinary'
   firstInputId?: string
+  seed?: SubagentSeed
   /** Only the synchronous first-input decision, before its asynchronous eligibility read. */
   freshRoutes?: readonly InitialRoute[] | null
   admissionRoute?: { readonly provider: string; readonly model: string }
+  /** Exact declaration only while DSH is announcing this newly created Agent. */
+  creationWindow?: { provider: string; model: string; rejection: string | undefined }
+  qualification?: Promise<void>
+  admissionRejection?: string
+  /** Only this plugin's actual idle claim; never inferred from the public idle status. */
+  initializationOwnsIdle?: true
   initialization?: Promise<void>
   runtime?: ManagedSessionRuntime
   binding?: Binding<SessionStore>
@@ -190,6 +204,9 @@ export class ShutterStartup implements ShutterService {
     const listeners = [
       ...this.installAdmissionHooks(),
       ...this.installExecutionHooks(),
+      ...observeDeletions(ctx, storageRoot, this.executions, this.stopping.signal, (id) =>
+        this.retireOfflineReads(id, this.stopping.signal),
+      ),
       ctx.on('session/disposed', (session) => {
         const record = this.records.get(session)
         if (record === undefined) return
@@ -243,10 +260,16 @@ export class ShutterStartup implements ShutterService {
         } else if (isAdmissionInput(event)) {
           record.firstInputId ??= event.data.inserted[0]!.id
           const agent = ctx.agents.get(session.id)
-          if (agent !== undefined) this.admit(agent, record)
+          // Before our creation listener, DSH's factory owns idle and will await
+          // that listener. Existing-source initialization owns its explicit claim.
+          if (
+            agent !== undefined &&
+            (record.admission !== 'unknown' || record.initializationOwnsIdle === true)
+          )
+            this.admit(agent, record)
         }
       }),
-      ctx.on('agent/created', async ({ agent, signal }) => {
+      ctx.on('agent/created', async ({ agent, source, signal }) => {
         const record = this.observe(agent.session)
         if (record.factory !== undefined) {
           if (record.factory.agent !== agent)
@@ -258,8 +281,25 @@ export class ShutterStartup implements ShutterService {
         }
         // Setup may enqueue the first input before registry publication. The observed
         // input identity makes admit idempotent; install its contributions before creation returns.
-        this.admit(agent, record)
-        await this.initialize(agent, record, null, signal)
+        record.initializationOwnsIdle = true
+        try {
+          this.admit(agent, record)
+          await record.qualification
+          await this.initialize(
+            agent,
+            record,
+            null,
+            signal,
+            undefined,
+            source === 'startup' || source === 'resume',
+          )
+          await this.prepareCreationWindow(agent, record, signal)
+          // A first input can arrive during the original public read or metadata lookup.
+          // Join its qualification before DSH captures the first step's declarations.
+          await record.qualification
+        } finally {
+          delete record.initializationOwnsIdle
+        }
       }),
     ]
   }
@@ -273,10 +313,13 @@ export class ShutterStartup implements ShutterService {
         const record = this.observe(agent.session)
         if (record.factory !== undefined) await waitForExecution(record.factory.actual, signal)
         if (record.admission === 'pending') this.admit(agent, record)
+        if (record.qualification !== undefined) await waitForExecution(record.qualification, signal)
         if (record.initialization !== undefined)
           await waitForExecution(record.initialization, signal)
         if (record.admission === 'ordinary') return next()
         const runtime = this.requireRuntime(agent, record)
+        const rejection = await readContextWindowRejection(ctx, selection, signal)
+        if (rejection !== undefined) throw new RuntimeContextWindowUnavailable(rejection)
         const release = await runtime.enterStep(signal)
         let admitted = false
         try {
@@ -461,7 +504,22 @@ export class ShutterStartup implements ShutterService {
     setup?: ForkTargetSetup,
     signal?: AbortSignal,
   ): Promise<Agent> {
-    return this.forkTarget(ownerCtx, sourceSessionId, messageSeq, options, setup, signal)
+    return this.forkTarget(
+      ownerCtx,
+      sourceSessionId,
+      messageSeq,
+      options,
+      setup,
+      signal,
+      (handle) => {
+        // Only this UI-created handle belongs to Shutter. The SDK's original
+        // disposer is idempotent and scoped to this exact Agent occurrence.
+        const { agent } = handle
+        agent.ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+          if (sessionIds.includes(agent.id)) await handle.dispose()
+        })
+      },
+    )
   }
 
   private forkTarget(
@@ -471,6 +529,7 @@ export class ShutterStartup implements ShutterService {
     options: ForkAgentOptions,
     setup?: ForkTargetSetup,
     signal?: AbortSignal,
+    takeHandle?: (handle: import('@deepseek-ai/dsh-agent').AgentHandle) => void,
   ): Promise<Agent> {
     this.stopping.signal.throwIfAborted()
     const cancellation =
@@ -488,6 +547,7 @@ export class ShutterStartup implements ShutterService {
           messageSeq,
           options,
           ...(setup === undefined ? {} : { setup }),
+          ...(takeHandle === undefined ? {} : { takeHandle }),
         },
         cancellation,
       ),
@@ -793,7 +853,15 @@ export class ShutterStartup implements ShutterService {
             if (closure.release !== 'released')
               throw new AggregateError(closure.errors, 'Old Binding has no actual release proof')
           }
-          await agent.runMaintenance((signal) => this.initialize(agent, record, null, signal))
+          await agent.runMaintenance(async (signal) => {
+            record.initializationOwnsIdle = true
+            try {
+              await this.initialize(agent, record, null, signal)
+              await record.qualification
+            } finally {
+              delete record.initializationOwnsIdle
+            }
+          })
         } catch (cause: unknown) {
           const previous = record.failure
           record.failure ??= { cause }
@@ -888,6 +956,30 @@ export class ShutterStartup implements ShutterService {
       yield commands.dispose
     }, 'shutter.actual-management()')
   }
+  /** DSH serially announces creation while it owns maintenance. A subsequent listener
+   * may queue input synchronously, with no further await before ToolStep.capture. Read
+   * that route here, before yielding to it. Discard this transient observation at idle:
+   * normal user input always resolves the current adapter at the time of admission. */
+  private async prepareCreationWindow(
+    agent: Agent,
+    record: SessionOccurrence,
+    signal?: AbortSignal,
+  ) {
+    if (record.admission !== 'pending' || this.disabledAdmissions.has(agent.id)) return
+    const route = agent.model.current()
+    if (route === undefined || readRuntimePrice(this.prices, route) === undefined) return
+    const stop = AbortSignal.any([
+      record.stopping.signal,
+      this.stopping.signal,
+      ...(signal ? [signal] : []),
+    ])
+    const rejection = await readContextWindowRejection(this.ctx, route, stop)
+    record.creationWindow = { provider: route.provider, model: route.model, rejection }
+    void agent.whenIdle().then(() => {
+      delete record.creationWindow
+    })
+  }
+
   private admit(agent: Agent, record: SessionOccurrence): void {
     if (
       (record.admission !== 'pending' && record.admission !== 'unknown') ||
@@ -895,6 +987,7 @@ export class ShutterStartup implements ShutterService {
       !canAwaitFirstInput(record.tail, record.registrationRawEnd)
     )
       return
+    if (record.qualification !== undefined) return
     const enabled = !this.disabledAdmissions.has(agent.id)
     if (!Object.hasOwn(record, 'freshRoutes')) {
       const route = agent.model.current()
@@ -905,7 +998,65 @@ export class ShutterStartup implements ShutterService {
         !enabled || route === undefined || price === undefined
           ? null
           : Object.freeze([{ provider: route.provider, model: route.model, price }])
+      const window = record.creationWindow
+      if (
+        record.freshRoutes !== null &&
+        window !== undefined &&
+        route?.provider === window.provider &&
+        route.model === window.model
+      ) {
+        if (window.rejection !== undefined) {
+          record.freshRoutes = null
+          record.admissionRejection = window.rejection
+        }
+      } else if (record.freshRoutes !== null) {
+        // Claim the real idle phase synchronously before followup wakes the driver. The
+        // one qualification promise owns this transient claim; no management facts exist
+        // until the ordinary enrollment transaction commits. Tools are captured only after
+        // the claim settles, so a fallback cannot leak Shutter declarations into its input.
+        record.admission = 'enrolling'
+        this.ctx.emit('shutter/maintenance-state-changed', agent.session)
+        const initialProbe = record.initialization
+        const qualify = async () => {
+          try {
+            // The input's cancellation ends its wait, not lifecycle initialization.
+            // Detach owns this read and enrollment, as with the original initialize.
+            const signal = AbortSignal.any([record.stopping.signal, this.stopping.signal])
+            // The original source probe owns managed/ordinary history. A delayed model
+            // observation cannot overwrite its recovered management or old conversation.
+            await initialProbe
+            signal.throwIfAborted()
+            if (record.runtime !== undefined || record.admission === 'ordinary') return
+            const rejection = await readContextWindowRejection(
+              this.ctx,
+              record.admissionRoute!,
+              signal,
+            )
+            record.stopping.signal.throwIfAborted()
+            this.stopping.signal.throwIfAborted()
+            if (rejection !== undefined) {
+              record.admissionRejection = rejection
+              record.freshRoutes = null
+            }
+            this.finishAdmission(agent, record, enabled)
+          } catch (cause: unknown) {
+            record.failure ??= { cause }
+            this.ctx.emit('shutter/maintenance-state-changed', agent.session)
+            throw cause
+          }
+        }
+        record.qualification = this.executions.track(
+          record.initializationOwnsIdle === true ? qualify() : agent.runMaintenance(qualify),
+        )
+        void record.qualification.catch((cause: unknown) => this.ctx.logger.error(cause))
+        return
+      }
     }
+    this.finishAdmission(agent, record, enabled)
+  }
+
+  /** Transient first-input selection is fixed once; durable acceptance remains enrollment. */
+  private finishAdmission(agent: Agent, record: SessionOccurrence, enabled: boolean): void {
     if (record.freshRoutes === null) {
       if (record.admission === 'unknown') return // The in-flight public probe still must reject bad/managed sources.
       record.admission = 'ordinary' // This input explicitly bypasses enrollment; no lock or DB is created.
@@ -913,7 +1064,8 @@ export class ShutterStartup implements ShutterService {
         this.ctx.emit('shutter/price-fallback', {
           session: agent.session,
           ...record.admissionRoute,
-          messageId: record.firstInputId,
+          messageId: record.firstInputId!,
+          ...(record.admissionRejection === undefined ? {} : { reason: record.admissionRejection }),
         })
       this.ctx.emit('shutter/maintenance-state-changed', agent.session)
       return
@@ -964,6 +1116,7 @@ export class ShutterStartup implements ShutterService {
     freshRoutes: readonly InitialRoute[] | null,
     signal?: AbortSignal,
     target?: SessionFileSource,
+    checkSeed = false,
   ): Promise<void> {
     if (record.initialization !== undefined && freshRoutes === null && target === undefined)
       return record.initialization
@@ -990,6 +1143,18 @@ export class ShutterStartup implements ShutterService {
             cancellation,
           )
           cancellation.throwIfAborted()
+          if (checkSeed && read.sessionHeader.origin === 'subagent') {
+            const seed = await subagentSeed(
+              read,
+              cancellation,
+              (id) => {
+                const parent = this.ctx.agents.get(SessionId(id))
+                return parent && this.records.get(parent.session)?.admission
+              },
+              (parent, C, stop) => this.collectForkSource(parent, C, stop),
+            )
+            if (seed) record.seed = seed
+          }
           const { entry, prefix } = this.captureInitializationSource(agent, record, read)
           const admitted = await initializeSessionStorage(
             agent,
@@ -1004,6 +1169,7 @@ export class ShutterStartup implements ShutterService {
             read,
             entry,
             cancellation,
+            record.seed,
           )
           if (admitted === undefined) {
             this.updateUnmanagedAdmission(agent, record, prefix, freshRoutes)
@@ -1013,6 +1179,7 @@ export class ShutterStartup implements ShutterService {
             }
             return
           }
+          delete record.seed
           record.binding = admitted.binding
           cancellation.throwIfAborted()
           const capture = await admitted.binding.ordered.captureCurrent(() =>
@@ -1088,8 +1255,11 @@ export class ShutterStartup implements ShutterService {
     freshRoutes: readonly InitialRoute[] | null,
   ): void {
     const awaitingFirstInput =
-      canAwaitFirstInput(prefix, record.registrationRawEnd) &&
-      canAwaitFirstInput(record.tail, record.registrationRawEnd)
+      canAwaitFirstInput(
+        prefix,
+        record.registrationRawEnd,
+        record.seed?.kind === 'fresh' ? record.seed.inherited : 0,
+      ) && canAwaitFirstInput(record.tail, record.registrationRawEnd)
     // A successful old empty probe proves eligibility, not permission to overwrite the
     // newer first-input intent. That intent already owns its serialized enrollment.
     // Source validation above and the ordinary bypass below keep their original paths.
@@ -1107,6 +1277,7 @@ export class ShutterStartup implements ShutterService {
           session: agent.session,
           ...record.admissionRoute,
           messageId: record.firstInputId,
+          ...(record.admissionRejection === undefined ? {} : { reason: record.admissionRejection }),
         })
     }
     // The validated public probe changes only this live occurrence. Existing subscribers
@@ -1378,7 +1549,7 @@ export class ShutterStartup implements ShutterService {
   private async closeOccurrence(record: SessionOccurrence): Promise<void> {
     record.stopping.abort(new Error('Shutter Session occurrence is detaching'))
     const firstDrain = record.binding?.drain(record.stopping.signal.reason)
-    await Promise.allSettled(record.initialization === undefined ? [] : [record.initialization])
+    await Promise.allSettled([record.qualification, record.initialization])
     const closure = await (firstDrain ?? record.binding?.drain(record.stopping.signal.reason))
     await record.management?.()
     if (closure?.release === 'unproven' || (closure !== undefined && closure.errors.length !== 0))

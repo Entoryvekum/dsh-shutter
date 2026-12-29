@@ -10,7 +10,7 @@ export interface BlockTagSource {
   readonly representation: 'raw'
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'shutter-block-start': BlockTagSource & { readonly kind: 'shutter-block-start' }
     'shutter-block-end': BlockTagSource & { readonly kind: 'shutter-block-end' }

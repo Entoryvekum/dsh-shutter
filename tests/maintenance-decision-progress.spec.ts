@@ -12,8 +12,8 @@ function response(f: Fixture, renew: boolean): StreamChunk[] {
   return decisionJsonChunks(f.original.capture.blocks.map(captured => ({
     id: captured.block.blockNumber,
     hash: captured.block.hash.slice(0, 8),
-    representation: renew ? 'raw' : 'hidden',
-    ...(renew ? { rating: { retentionLevel: 2 as const } } : {}),
+    representation: renew ? 'raw' : 'reduced',
+    rating: { retentionLevel: 2 as const },
   })), { inputTokens: 17, outputTokens: 11 })
 }
 

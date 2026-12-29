@@ -119,7 +119,7 @@ export class RuntimeCallAccounting {
         quantities: providerQuantities(actual.usage),
       }),
     )
-    const local = await nativeResult(this.foregroundOutput(actual, route))
+    const local = await nativeResult(this.foregroundOutput(actual, route, input.pullObserved))
     await binding.ordered.captureCurrent(() =>
       binding.store.acceptLocalCallEntry({
         dependsOnActivityId: end.endActivityId,
@@ -255,6 +255,7 @@ export class RuntimeCallAccounting {
                 provider: call.route.provider,
                 model: call.route.model,
               },
+              end.pullObserved,
               signal,
             ),
       )
@@ -295,11 +296,12 @@ export class RuntimeCallAccounting {
   private foregroundOutput(
     actual: ActualForegroundResponse,
     route: RouteIdentity,
+    pullObserved: boolean | null,
     signal?: AbortSignal,
   ) {
     const assembler = new MaintenanceResponseAssembler(route)
     for (const chunk of actual.chunks) assembler.push({ time: 0, chunk })
-    const response = assembler.finish({ kind: 'complete' }).response
+    const response = assembler.finish({ kind: 'complete' }, pullObserved).response
     // Issued Source.actual owns this billing exit, rather than a cancelled actor waiter.
     return measureCallOutput(response, this.meter, signal)
   }

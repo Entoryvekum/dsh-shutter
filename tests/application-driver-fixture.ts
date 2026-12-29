@@ -1,3 +1,4 @@
+import { duringApplicationRequest } from './application-request-fixture.js'
 import { fixtureDirectory } from './fixture-directory.js'
 import { nativeArtifacts } from './fixtures/native-artifacts.mjs'
 import { join } from 'node:path'
@@ -30,7 +31,7 @@ import type { DecisionChoice } from '../src/storage/maintenance/maintenance-type
 import type { StoreCommit } from '../src/storage/core/store-types.js'
 import type { FixedSourceRequestControls } from '../src/call/request-controls.js'
 import { createStartupTestContext } from './startup-context.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { auditFixture, summaryRecords } from './preparation-record-fixture.js'
 import { defineContentToolFixture } from './tool-fixture.js'
 
 const { SessionStore } = await import(new URL('../dist/storage/session-store.js', import.meta.url).href) as typeof import('../src/storage/session-store.js')
@@ -43,7 +44,7 @@ const user = (text: string) => createUserMessage({ source: { kind: 'user' }, con
  * model responses are explicitly scripted domain observations, not network/model-quality tests.
  * Unlike older arithmetic counterparts, every history value here uses the same actual meter;
  * new ordinary content can therefore be continued without a fictitious prior token count. */
-export async function applicationDriverFixture(representations: readonly Exclude<BlockRepresentation, 'raw'>[] = ['hidden'], sessionId = 'application-driver', withInitialMetadata = false) {
+export async function applicationDriverFixture(representations: readonly Exclude<BlockRepresentation, 'raw'>[] = ['reduced'], sessionId = 'application-driver', withInitialMetadata = false) {
   const logs = join(fixtureDirectory, 'application-driver'); await mkdir(logs, { recursive: true })
   const directory = await mkdtemp(join(logs, 'actual-'))
   await writeFile(join(directory, 'config.json'), JSON.stringify({ execPath: process.execPath, node: process.version, representations, withInitialMetadata, meterOptions }, null, 2))
@@ -151,8 +152,8 @@ export async function applicationDriverFixture(representations: readonly Exclude
     const batch = await binding.store.beginSummaryBatch({ kind: 'fresh', sourceEndActivityId: seals.at(-1)!.sealActivityId,
       basisActivityId: ordinary.capture.basisActivityId, instruction: 'scripted complete preparation', blockNumbers: seals.map(seal => seal.blockNumber) })
     if (batch === null) throw new Error('New preparation has no real batch')
-    const summaryText = JSON.stringify({ records: seals.flatMap((seal,index) => auditFixture(seal.blockNumber, hashes[index]!, `reduced ${index}`, `minimal ${index}`, 0)) })
-    const choiceText = JSON.stringify({ choices: seals.map((seal,index) => ({ id: seal.blockNumber, hash: hashes[index], representation: representations[index], ...(representations[index] === 'hidden' ? {} : { rating: { retentionLevel: 2 } }) })) })
+    const summaryText = JSON.stringify({ records: seals.flatMap((seal,index) => summaryRecords(seal.blockNumber, hashes[index]!, `reduced ${index}`, `minimal ${index}`, 0)) })
+    let choiceText: string
     const actualCalls: GenerateOptions[] = []
     host.ctx.llm.registerAdapter(['summary','decision'],new class extends LlmAdapter {
       async *stream(options:GenerateOptions):AsyncIterable<StreamChunk> {
@@ -166,7 +167,7 @@ export async function applicationDriverFixture(representations: readonly Exclude
     })
     const sendTask = async (taskStartActivityId:ActivityId, provider:'summary'|'decision', instruction:string) => {
       const preparation = await binding.store.readMaintenanceTaskPreparation({taskStartActivityId})
-      return intake.withApplicationSource(async()=>ordinary,async(_initial,at)=>{
+      return intake.withApplicationSource(()=>intake.capture(controls,[]),async(_initial,at)=>{
         const sender: MaintenanceCallSender = new MaintenanceCallSender({ctx:host.ctx,binding,meter,taskStartActivityId,rawEnd:preparation.rawEnd,sourceAt:at,readLiveReferences:()=>[sender]})
         try {
           const result=await sender.send({route:{provider,model:provider==='summary'?'engine':'judge'},price,controls:{purpose:'compaction'},baseCallStartActivityId:null,parts:[{local:instruction}]},binding.signal)
@@ -181,35 +182,61 @@ export async function applicationDriverFixture(representations: readonly Exclude
     await binding.store.completeSummary({ batchStartActivityId: batch.batchStartActivityId, results: seals.map((seal, index) => ({ blockNumber: seal.blockNumber,
       acceptedAtValidationActivityId: validation.validationActivityId, reduced: `reduced ${index}`, minimal: `minimal ${index}`, retentionLevel: 0,
       audit: auditFixture(seal.blockNumber, hashes[index]!, `reduced ${index}`, `minimal ${index}`, 0) })) })
-    const source = await intake.capture(controls, seals.map(seal => seal.blockNumber)), readings = measureFixedBlockReadings(assembleFixedBlockReadingsInput(source, source.capture.blocks), meter)
-    const measured = await readings; await readings.actual
-    const accepted = await binding.store.acceptPrecheck({ context: measured.context, blocks: measured.blocks,
-      history: { measurementActivityId: baseline.foregroundHistoryMeasurementActivityId } })
-    const task = await binding.store.beginDecisionTask({ contextMeasurementActivityId: accepted.contextMeasurementActivityId, force: true, schedulingRoute: { provider: 'p', model: 'm' },
-      targets: accepted.samples.map(sample => ({ blockNumber: sample.blockNumber, measurementActivityId: sample.activityId })) })
-    const end=await sendTask(task.taskStartActivityId,'decision','scripted complete choices')
-    const choices: DecisionChoice[] = source.capture.blocks.map((captured, index) => {
-      const identity = { blockNumber: captured.block.blockNumber, hash: captured.block.hash! }, target = representations[index]!
-      return target === 'hidden' ? { ...identity, targetRepresentation: target, retentionLevel: null } : { ...identity, targetRepresentation: target, retentionLevel: 2 }
-    })
-    const planInput = assembleFixedContextPlanInput(source, source.capture.blocks.map((captured, index) => ({ captured, targetRepresentation: representations[index]! })))
-    const plan = inspectFixedContextPlan(planInput, meter)
-    const planned = await plan; await plan.actual
-    const economic = await binding.store.captureDecisionEconomics({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, planInputTokens: planned.planTokens, liveReferences: [] })
-    const roots = economic.cache.routes.flatMap(route => route.alternatives.flatMap(alternative => alternative.source.kind === 'call' ? [alternative.source.callStartActivityId] : []))
-    if (economic.tier.previewSource?.reference.kind === 'call') roots.push(economic.tier.previewSource.reference.callStartActivityId)
-    const ids = [...new Set(economic.inputs.flatMap(input => input.purpose === 'foreground' ? input.inputOverridePayloadId === null ? [] : [input.inputOverridePayloadId]
-      : input.parts.flatMap(part => 'payloadId' in part ? [part.payloadId] : [])))]
-    const replayIds = [...new Set(economic.inputs.flatMap(input => input.purpose === 'foreground' ? [] : input.parts.flatMap(part => 'replayEndActivityId' in part ? [part.replayEndActivityId] : [])))]
-    const payloads = await binding.store.readPayloads({ payloadIds: ids }), replays = await binding.store.readMaintenanceReplays({ endActivityIds: replayIds })
-    const rebuilt = reconstructCallInputs(economic, roots, source, payloads, replays)
-    const evidence = measureDecisionEconomicEvidence(planInput, planned, economic, [], rebuilt, meter)
-    const economics = await evidence; await evidence.actual
-    const completed = await binding.store.completeDecision({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, lowerTolerance: 0.1, plan: planned,
-      economics })
-    expect(actualCalls.map(call=>call.provider)).toEqual(['summary','decision'])
-    const d = completed.decisionActivityId
-    expect((await binding.store.readPendingApplications({ decisionActivityId: d })).applications[0]!.targets).toHaveLength(representations.length)
+    const numbers = seals.map(seal => seal.blockNumber)
+    const decide = async (targets: typeof numbers, selected: typeof representations, historyId: ActivityId) => {
+      const source = await intake.capture(controls, targets), readings = measureFixedBlockReadings(assembleFixedBlockReadingsInput(source, source.capture.blocks), meter)
+      const measured = await readings; await readings.actual
+      const accepted = await binding.store.acceptPrecheck({ context: measured.context, blocks: measured.blocks,
+        history: { measurementActivityId: historyId } })
+      const task = await binding.store.beginDecisionTask({ contextMeasurementActivityId: accepted.contextMeasurementActivityId, force: true, schedulingRoute: { provider: 'p', model: 'm' },
+        targets: accepted.samples.map(sample => ({ blockNumber: sample.blockNumber, measurementActivityId: sample.activityId })) })
+      const choices: DecisionChoice[] = source.capture.blocks.map((captured, index) => {
+        const identity = { blockNumber: captured.block.blockNumber, hash: captured.block.hash! }, target = selected[index]!
+        return target === 'hidden' ? { ...identity, targetRepresentation: target, retentionLevel: null } : { ...identity, targetRepresentation: target, retentionLevel: target === 'minimal' ? 3 : 2 }
+      })
+      choiceText = JSON.stringify({ decisions: choices.map(choice => ({
+        id: choice.blockNumber, hash: choice.hash.slice(0,8), representation: choice.targetRepresentation,
+        ...(choice.retentionLevel === null ? {} : { rating: { retentionLevel: choice.retentionLevel } }),
+      })) })
+      const end=await sendTask(task.taskStartActivityId,'decision','scripted complete choices')
+      const planInput = assembleFixedContextPlanInput(source, source.capture.blocks.map((captured, index) => ({ captured, targetRepresentation: selected[index]! })))
+      const plan = inspectFixedContextPlan(planInput, meter)
+      const planned = await plan; await plan.actual
+      const economic = await binding.store.captureDecisionEconomics({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, planInputTokens: planned.planTokens, liveReferences: [] })
+      const roots = economic.cache.routes.flatMap(route => route.alternatives.flatMap(alternative => alternative.source.kind === 'call' ? [alternative.source.callStartActivityId] : []))
+      if (economic.tier.previewSource?.reference.kind === 'call') roots.push(economic.tier.previewSource.reference.callStartActivityId)
+      const ids = [...new Set(economic.inputs.flatMap(input => input.purpose === 'foreground' ? input.inputOverridePayloadId === null ? [] : [input.inputOverridePayloadId]
+        : input.parts.flatMap(part => 'payloadId' in part ? [part.payloadId] : [])))]
+      const replayIds = [...new Set(economic.inputs.flatMap(input => input.purpose === 'foreground' ? [] : input.parts.flatMap(part => 'replayEndActivityId' in part ? [part.replayEndActivityId] : [])))]
+      const payloads = await binding.store.readPayloads({ payloadIds: ids }), replays = await binding.store.readMaintenanceReplays({ endActivityIds: replayIds })
+      const rebuilt = reconstructCallInputs(economic, roots, source, payloads, replays)
+      const evidence = measureDecisionEconomicEvidence(planInput, planned, economic, [], rebuilt, meter)
+      const economics = await evidence; await evidence.actual
+      const completed = await binding.store.completeDecision({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, lowerTolerance: 0.1, plan: planned,
+        economics })
+      expect(completed.authorizedBlockNumbers).toEqual(targets)
+      return { d: completed.decisionActivityId, source }
+    }
+    // Use actual first receipts and a new Native clock before requesting minimal or hidden.
+    const first = await decide(numbers, numbers.map(() => 'reduced'), baseline.foregroundHistoryMeasurementActivityId)
+    const source = first.source
+    let d = first.d
+    const later = numbers.filter((_, index) => representations[index] !== 'reduced')
+    if (later.length > 0) {
+      await duringApplicationRequest({ctx:host.ctx,handle}, position => driver.run(intake, controls, first.d, position, undefined, undefined))
+      append('age '.repeat(33000))
+      await host.ctx.sessions.flush(handle.agent.session)
+      const current = await intake.capture(controls, [])
+      const reading = measureFixedBlockReadings(assembleFixedBlockReadingsInput(current, []), meter)
+      const elapsed = measureFixedOriginalHistory(assembleFixedOriginalHistoryInput(current), meter)
+      const { context } = await reading
+      const history = await elapsed
+      await Promise.all([reading.actual, elapsed.actual])
+      const next = await binding.store.acceptPrecheck({ context, blocks: [], history: { dependsOnActivityId: context.dependsOnActivityId, reading: history } })
+      d = (await decide(later, representations.filter(r => r !== 'reduced'), next.foregroundHistoryMeasurementActivityId)).d
+    }
+    expect(actualCalls.map(call=>call.provider)).toEqual(later.length ? ['summary','decision','decision'] : ['summary','decision'])
+    expect((await binding.store.readPendingApplications({ decisionActivityId: d })).applications[0]!.targets).toHaveLength(later.length || representations.length)
     await writeFile(join(directory, 'input.json'), JSON.stringify({ decisionActivityId: d, controls, sessionHeader: handle.agent.session.header, firstManagedRawBoundary: source.capture.firstManagedRawBoundary }, null, 2))
     return { ...host, handle, owner, binding, intake, driver, driverOptions, meter, paths, d, changes, faults, observed, append, source, controls, directory, initialMetadata,
       onReceipt(callback: typeof onReceipt) { onReceipt = callback },

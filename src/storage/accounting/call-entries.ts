@@ -1,3 +1,4 @@
+import { correctedTokens, localBillQuantities } from '../../economics/token-correction.js'
 import { hasSortedEnumerableKeys, isSafeInteger } from '../../validation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { canonicalJson } from '../core/canonical-json.js'
@@ -271,7 +272,10 @@ function localClassification(
   const cacheMiss = input.cacheRead === null ? null : input.inputTokens - input.cacheRead
   if (input.cacheRead !== source.cacheInput.sharedPrefixTokens || input.cacheWrite !== cacheMiss)
     throw new Error('Local cache reading differs from its fixed ideal-prefix evidence')
-  const mathematicalTier = selectPriceTier(source.originalPrice, input.inputTokens).tierOrdinal
+  const mathematicalTier = selectPriceTier(
+    source.originalPrice,
+    correctedTokens(input.inputTokens, source.originalPrice.tokenCorrection),
+  ).tierOrdinal
   checkForegroundInput(database, source, input.inputTokens, mathematicalTier)
   const tier = source.pullObserved === true ? mathematicalTier : null
   const value: ProviderQuantities | null =
@@ -280,12 +284,12 @@ function localClassification(
     input.reasoningTokens === null ||
     input.visibleOutputTokens === null
       ? null
-      : {
-          uncachedInput: 0,
-          cacheRead: input.cacheRead,
-          cacheWrite: cacheMiss!,
-          output: safeInteger(BigInt(input.reasoningTokens) + BigInt(input.visibleOutputTokens)),
-        }
+      : localBillQuantities(
+          input.inputTokens,
+          input.cacheRead,
+          safeInteger(BigInt(input.reasoningTokens) + BigInt(input.visibleOutputTokens)),
+          source.originalPrice.tokenCorrection,
+        )
   return { tier, value }
 }
 /** Pure independent provider whole-input classification; R-02 never obtains an original price. */

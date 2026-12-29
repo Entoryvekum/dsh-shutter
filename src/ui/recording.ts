@@ -14,7 +14,10 @@ import type {
   ForkTargetSetup,
 } from '../storage/reconstruction/session-target-contract.js'
 import type { SessionRuntimeReaders } from '../storage/core/owner.js'
-import type { RuntimeReadChange } from '../runtime/runtime-read-notices.js'
+import type {
+  DecisionThresholdReading,
+  RuntimeReadChange,
+} from '../runtime/runtime-read-notices.js'
 import type {
   MaintenanceOperation,
   MaintenanceErrorChoice,
@@ -89,6 +92,7 @@ export class MaintenanceUI extends TypertRemoteService {
     { session: Session; value: UIError; answer: (choice: MaintenanceErrorChoice) => void }
   >()
   private readonly priceWarnings = new Map<string, SessionObservation<UIPriceWarning>>()
+  private readonly thresholds = new WeakMap<SessionRuntimeReaders, DecisionThresholdReading>()
   private readonly runtimeListeners = new Set<(notice: RuntimeReadChange) => void>()
   private sessionQuery: Context['sessionQuery'] | undefined
   private workspaceRegistry: Context['workspaceRegistry'] | undefined
@@ -128,10 +132,7 @@ export class MaintenanceUI extends TypertRemoteService {
     const remove = [
       ctx.on('shutter/maintenance-state-changed', () => this.publish()),
       ctx.on('shutter/price-fallback', (notice) => this.recordPriceFallback(notice)),
-      ctx.on('shutter/runtime-read-change', (notice) => {
-        for (const listener of this.runtimeListeners) listener(notice)
-        if (notice.kind !== 'committed') this.publish()
-      }),
+      ...this.observeReaders(ctx),
       ctx.on('session/disposed', (session) => {
         for (const [id, warning] of this.priceWarnings)
           if (warning.session === session) this.priceWarnings.delete(id)
@@ -194,6 +195,26 @@ export class MaintenanceUI extends TypertRemoteService {
       'shutter.ui()',
     )
   }
+
+  private observeReaders(ctx: Context) {
+    return [
+      // Live comparison belongs to the actual reader. A first receipt already changes its input.
+      ctx.on('shutter/decision-threshold', (readers, reading) => {
+        if (reading === null) {
+          if (!this.thresholds.delete(readers)) return
+        } else this.thresholds.set(readers, reading)
+        this.publish()
+      }),
+      ctx.on('shutter/runtime-read-change', (notice) => {
+        for (const listener of this.runtimeListeners) listener(notice)
+        if (
+          notice.kind !== 'committed' ||
+          (notice.change.kind === 'replacement-receipt' && this.thresholds.delete(notice.readers))
+        )
+          this.publish()
+      }),
+    ]
+  }
   /** UI waits/subscriptions only. Issued SQL and offline scopes retain their original owner. */
   async close(): Promise<void> {
     const firstClose = !this.cancellation.signal.aborted
@@ -227,7 +248,7 @@ export class MaintenanceUI extends TypertRemoteService {
         messageId: notice.messageId,
         provider: notice.provider,
         model: notice.model,
-        message: `模型配置不存在，此对话将不受管理（provider：${notice.provider}，模型：${notice.model}）`,
+        message: `${notice.reason ?? '模型配置不存在'}，此对话将不受管理（provider：${notice.provider}，模型：${notice.model}）`,
       },
     })
     this.publish()
@@ -241,7 +262,8 @@ export class MaintenanceUI extends TypertRemoteService {
     for (const session of this.ctx.sessions.list()) {
       const admission = this.startup.readAdmissionStatus(session)
       const execution = this.startup.readExecutionStatus(session)
-      if (this.startup.readRuntime(session.id) !== undefined) publishedSessionIds.push(session.id)
+      const readers = this.startup.readRuntime(session.id)
+      if (readers !== undefined) publishedSessionIds.push(session.id)
       const pending = [...this.errors.values()].find((value) => value.session === session)
       if (admission?.kind === 'pending')
         admissions.push({ owner: session.id, enabled: admission.enabled })
@@ -271,12 +293,19 @@ export class MaintenanceUI extends TypertRemoteService {
           retryable: false,
         })
       } else {
+        const comparison = readers && this.thresholds.get(readers)
         const retryActive = execution?.retryActive === true
         const working = [...this.running.values()].some((value) => value.session === session)
         const detail = execution?.retryWaitingForRequest
           ? '已登记恢复，将在下一次请求开始时执行'
           : (pending?.value.message ?? execution?.retryFailure ?? undefined)
-        if (retryActive || pending !== undefined || working || detail !== undefined)
+        if (
+          retryActive ||
+          pending !== undefined ||
+          working ||
+          detail !== undefined ||
+          comparison !== undefined
+        )
           footers.push({
             owner: session.id,
             statistics: null,
@@ -287,7 +316,10 @@ export class MaintenanceUI extends TypertRemoteService {
                 ? 'silenced'
                 : working
                   ? 'working'
-                  : 'silenced',
+                  : detail !== undefined
+                    ? 'silenced'
+                    : 'normal',
+            ...(comparison === undefined ? {} : { comparison }),
             retryActive,
             retryable: !retryActive && (pending !== undefined || detail !== undefined),
             ...(detail === undefined ? {} : { message: detail }),

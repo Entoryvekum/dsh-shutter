@@ -133,7 +133,7 @@ try {
   const dependencies = { ...pkg.peerDependencies, 'dsh-shutter': 'file:' + artifact }
   for (const name of ['dsh-session-persistence-jsonl', 'dsh-session-projection', 'dsh-scope'])
     dependencies['@deepseek-ai/' + name] = pkg.devDependencies['@deepseek-ai/' + name]
-  dependencies['@deepseek-ai/dsh-brand'] = '0.3.0-rc.3'
+  dependencies['@deepseek-ai/dsh-brand'] = '0.4.0-rc.1'
   // Keep this explicit production host graph paired with the public Loader probe;
   // no old KV backend/query package is added to compensate for deleted peers.
   for (const name of ['dsh-app-boot', 'dsh-tool-registry-native', 'dsh-session-data-persisted'])
@@ -147,8 +147,8 @@ try {
     'dsh-session-format-v3-to-v4',
   ]) {
     const key = '@deepseek-ai/' + name
-    assert.equal(dependencies[key], '0.3.0-rc.3')
-    assert.equal(lock.packages['node_modules/' + key].version, '0.3.0-rc.3')
+    assert.equal(dependencies[key], '0.4.0-rc.1')
+    assert.equal(lock.packages['node_modules/' + key].version, '0.4.0-rc.1')
   }
   const manifest = {
     name: 'shutter-construction-production-host',

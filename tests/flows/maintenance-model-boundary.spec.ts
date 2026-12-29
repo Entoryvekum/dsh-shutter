@@ -4,7 +4,7 @@ import {
   maintenancePublicFixture as fixture,
   retryAtNextRequest,
 } from '../maintenance-public-fixture.js'
-import { auditFixture } from '../preparation-record-fixture.js'
+import { summaryRecords } from '../preparation-record-fixture.js'
 import { requestedBlocks } from '../preparation-hints.js'
 import { waitForExecution } from '../../src/runtime/execution.js'
 
@@ -40,7 +40,7 @@ it.each(['max-tokens', 'whole-batch redo'] as const)(
         requests.push(request)
         const round = requests.length
         const records = requestedBlocks(request).flatMap((target) => {
-          const audit = auditFixture(
+          const audit = summaryRecords(
             target.id,
             target.hash,
             mode === 'whole-batch redo' && round === 1
@@ -53,8 +53,8 @@ it.each(['max-tokens', 'whole-batch redo'] as const)(
           if (mode === 'whole-batch redo') return audit
           return audit.filter((record) =>
             round === 1
-              ? target.id === 1 || record.type === 'inventory'
-              : target.id === 2 && record.type !== 'inventory',
+              ? target.id === 1 || record.kind === 'reduced'
+              : target.id === 2 && record.kind !== 'reduced',
           )
         })
         return (async function* (): AsyncGenerator<StreamChunk> {

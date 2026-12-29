@@ -1,6 +1,7 @@
 import { hasSortedEnumerableKeys, isSafeInteger } from '../../validation.js'
 import { acceptContextSource, validateContextReadings } from '../accounting/context-source.js'
-import { checkpointForLevel } from '../../economics/retention-lifetime.js'
+import { readMeasurementCorrection } from '../accounting/quality-period.js'
+import { retentionDue } from '../../economics/retention-lifetime.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { canonicalJson } from '../core/canonical-json.js'
 import { WaitingChanges } from '../accounting/waiting.js'
@@ -289,7 +290,13 @@ export function projectBlockExpiry(database: DatabaseSync, id: ActivityId): void
 
 /** Each expiry has its actual rating/history source and unique first-expiry key. No age delta
  * is clamped, and a later lower calibrated clock cannot revoke an already accepted expiry. */
-function expire(database: DatabaseSync, history: ActivityId, tokens: number, basis: number): void {
+function expire(
+  database: DatabaseSync,
+  history: ActivityId,
+  tokens: number,
+  basis: number,
+  correction: number,
+): void {
   const rows = database
     .prepare(
       'SELECT block.number,block.sealActivityId,block.currentRatingActivityId,' +
@@ -310,7 +317,7 @@ function expire(database: DatabaseSync, history: ActivityId, tokens: number, bas
     if (level > 4) throw new Error('Current rating has an invalid lifetime')
     if (integer(row.sealActivityId) > basis) continue
     if (integer(row.currentRatingActivityId) > basis && row.kind !== 'summary-batch-end') continue
-    if (tokens - ratedAt < checkpointForLevel(level)) continue
+    if (!retentionDue(level, tokens - ratedAt, correction)) continue
     const id = activityId(
       integer(
         BigInt(
@@ -482,7 +489,13 @@ export function acceptPrecheck(
     const basis = input.context.basisActivityId
     if (previous === undefined) throw new Error('Enrolled precheck lost its actual predecessor')
     const before = integer(previous.activityId)
-    expire(database, history, accepted.historyTokens, basis)
+    expire(
+      database,
+      history,
+      accepted.historyTokens,
+      basis,
+      readMeasurementCorrection(database, contextId),
+    )
     const protectedDuring =
       input.blocks.length === 0 ? undefined : readProtectionBreakCheck(database, basis)
     const samples: BlockSample[] = []

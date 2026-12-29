@@ -133,6 +133,7 @@ export class ForkTargetExecution {
   private readonly sourceSessionId: string
   private readonly messageSeq: number
   private readonly options: ForkAgentOptions
+  private readonly takeHandle: ForkSessionTargetInput['takeHandle']
   private readonly setup: ForkTargetSetup | undefined
   private readonly fallback: { provider: string | undefined; model: string | undefined }
   private readonly agents: Context['agents']
@@ -164,6 +165,7 @@ export class ForkTargetExecution {
       original
     const options = fixedForkOptions(original)
     this.setup = original.setup
+    this.takeHandle = original.takeHandle
     encodeSessionId(sourceSessionId)
     encodeSessionId(options.sessionId)
     if (
@@ -719,28 +721,30 @@ export class ForkTargetExecution {
 
   /** The original caller-traced registry owns its real SDK handle. Only future agentOptions
    * are passed through; the seed and setup cannot be replaced by public fork options. */
-  private invokeSdk(
+  private async invokeSdk(
     mode: 'create' | 'resume',
     seed: readonly SessionEvent[] | undefined,
     setup: NonNullable<CreateAgentOptions['setup']>,
   ): Promise<AgentHandle> {
     const { agents, options, sourceSessionId, C, messageSeq, cancellation } = this
-    return mode === 'create'
-      ? agents.create({
-          sessionId: SessionId(options.sessionId),
-          ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
-          meta: { ...options.meta, parentSession: SessionId(sourceSessionId), isSeeded: true },
-          inheritedEventCount: SessionLogOffset(C),
-          seed: buildForkSeed(seed!, SessionSeq(messageSeq)),
-          setup,
-          signal: cancellation,
-        })
-      : agents.resume({
-          resumeSessionId: SessionId(options.sessionId),
-          ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
-          setup,
-          signal: cancellation,
-        })
+    const sessionId = SessionId(options.sessionId)
+    const start = {
+      ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
+      setup,
+      signal: cancellation,
+    }
+    if (mode === 'resume') return agents.resume({ resumeSessionId: sessionId, ...start })
+    const data = await this.runtimeCtx.sessionData.create(
+      sessionId,
+      { ...options.meta, parentSession: SessionId(sourceSessionId), isSeeded: true },
+      {
+        inheritedEventCount: SessionLogOffset(C),
+        seed: buildForkSeed(seed!, SessionSeq(messageSeq)),
+        signal: cancellation,
+      },
+    )
+    // DSH takes ownership on entry, including cancellation and rejected startup.
+    return agents.createFromData(data, start)
   }
 
   /** Failure drains own setup/IO before exposing cancellation. Only an actually acquired
@@ -828,8 +832,10 @@ export class ForkTargetExecution {
   private publishOrBorrow(value: Created | undefined): Agent {
     this.current()
     if (value === undefined) throw new Error('Controlled factory lost its actual successful result')
-    if ('handoff' in value) this.startup.publishFactoryAgent(value.agent, value.handoff)
-    else {
+    if ('handoff' in value) {
+      this.takeHandle?.(value.handle)
+      this.startup.publishFactoryAgent(value.agent, value.handoff)
+    } else {
       value.owner.assertOpen()
       if (
         this.agents.get(value.agent.id) !== value.agent ||

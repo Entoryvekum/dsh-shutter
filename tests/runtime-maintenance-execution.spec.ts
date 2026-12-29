@@ -184,7 +184,7 @@ it('passes the Coordinator maintenance actor through an authorized Decision to t
       throw A
     }
     const block = f.original.capture.blocks[0]!.block
-    yield* decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'hidden' }], { inputTokens: 17, outputTokens: 11 })
+    yield* decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'reduced', rating: { retentionLevel: 2 } }], { inputTokens: 17, outputTokens: 11 })
   })
   const operations: MaintenanceReference[] = []
   const stopStarted = f.ctx.on('shutter/maintenance-started', operation => {
@@ -249,10 +249,10 @@ it('passes the Coordinator maintenance actor through an authorized Decision to t
     expect(frozen.calls).toHaveLength(1)
     expect(frozen.calls[0]!.end!.kind).toBe('complete')
     expect(frozen.calls[0]!.localBill.status).toBe('known')
-    // AUTH supplied real provider usage but no locally measurable response output. The
-    // accepted local reading is complete work with unknown output, not an uncomputed bill.
-    expect(failed.calls[0]!.localBill).toEqual({ status: 'unknown', amount: null, knownSubtotal: 0 })
-    expect(failed.calls[0]!.local).toMatchObject({ reasoningTokens: null, visibleOutputTokens: null })
+    // The provider reports 11 output tokens for AUTH. The local stream received none.
+    expect(failed.calls[0]!.response).toMatchObject({ assembledResponse: [], retainedToolCalls: [], replayMessage: null })
+    expect(failed.calls[0]!.localBill.status).toBe('known')
+    expect(failed.calls[0]!.local).toMatchObject({ reasoningTokens: 0, visibleOutputTokens: 0 })
     for (const [details, reference] of [[frozen, task], [failed, summary]] as const) {
       const call = details.calls[0]!
       expect(call.taskStartActivityId).toBe(reference.taskStartActivityId)

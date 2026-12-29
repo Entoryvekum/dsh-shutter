@@ -27,6 +27,7 @@ const controlKeys = [
 ] as const
 export type RequestControlKey = (typeof controlKeys)[number]
 export interface RequestControlDifference extends MeterSelection {
+  readonly tokenCorrection?: number
   readonly set: RequestControls
   readonly omit: readonly RequestControlKey[]
 }
@@ -257,7 +258,16 @@ export function historicalRequestControls(input: HistoricalControls): RequestCon
  * nested schema values is retained, while our own small container vocabulary has one encoding. */
 function difference(value: unknown): RequestControlDifference {
   const source = record(value)
-  keys(source, ['set', 'omit'], ['meterEffort'])
+  keys(source, ['set', 'omit'], ['meterEffort', 'tokenCorrection'])
+  const correction = source.tokenCorrection
+  if (
+    Object.hasOwn(source, 'tokenCorrection') &&
+    (typeof correction !== 'number' ||
+      !Number.isFinite(correction) ||
+      correction <= 0 ||
+      correction === 1)
+  )
+    throw new TypeError('Invalid context token correction')
   const meterEffort = Object.hasOwn(source, 'meterEffort')
     ? meterEffortSchema.parse(source.meterEffort)
     : undefined
@@ -271,7 +281,12 @@ function difference(value: unknown): RequestControlDifference {
       throw new TypeError('Repeated or competing request-control difference')
     omitted.add(key)
   }
-  if (Object.keys(set).length === 0 && omitted.size === 0 && meterEffort === undefined)
+  if (
+    Object.keys(set).length === 0 &&
+    omitted.size === 0 &&
+    meterEffort === undefined &&
+    correction === undefined
+  )
     throw new TypeError('An empty control difference must be null')
   if (
     meterEffort !== undefined &&
@@ -282,6 +297,7 @@ function difference(value: unknown): RequestControlDifference {
     set,
     omit: controlKeys.filter((key) => omitted.has(key)),
     ...(meterEffort === undefined ? {} : { meterEffort }),
+    ...(typeof correction === 'number' ? { tokenCorrection: correction } : {}),
   })
 }
 
@@ -325,6 +341,12 @@ export function createRequestControlOverrides(input: FixedSourceControls): Reque
       Object.defineProperty(set, key, { value: actual[key], enumerable: true })
     }
   }
+  // The coefficient is local context evidence only. Actual calls refer to their adopted price.
+  const tokenCorrection = input.tokenCorrection ?? 1
+  if (!Number.isFinite(tokenCorrection) || tokenCorrection <= 0)
+    throw new TypeError('Invalid context token correction')
+  if (tokenCorrection !== 1)
+    return JSON.stringify({ set, omit, meterEffort: input.meterEffort, tokenCorrection })
   return encodeDifference(set, omit, input.meterEffort)
 }
 
@@ -336,6 +358,8 @@ export function partitionRequestControlOverrides(
   overrides: RequestControlOverrides,
 ): RequestControlPartitions {
   const delta = parseRequestControlOverrides(overrides)
+  if (delta?.tokenCorrection !== undefined)
+    throw new TypeError('Context correction is not a call control')
   const part = (allowed: readonly RequestControlKey[]): RequestControlOverrides => {
     if (delta === null) return null
     const set: MutableRequestControls = {}
@@ -364,6 +388,7 @@ function controlPart(
   const delta = parseRequestControlOverrides(container[key])
   if (
     delta === null ||
+    delta.tokenCorrection !== undefined ||
     (delta.meterEffort !== undefined && allowed !== scalarKeys) ||
     [...Object.keys(delta.set), ...delta.omit].some(
       (key) => !allowed.includes(key as RequestControlKey),
@@ -482,6 +507,7 @@ export type FixedSourceRequestControls = Readonly<
  * a later Session read can fill omitted actual options. An ordinary request's tool history is
  * the public series-aware fold; omitting request.toolHistory still means active-only dispatch. */
 export interface FixedSourceControls extends MeterSelection {
+  readonly tokenCorrection?: number
   readonly request: FixedSourceRequestControls
   readonly loggedHeader: Readonly<EpochHeader> | undefined
   readonly loggedToolHistory: ToolHistory

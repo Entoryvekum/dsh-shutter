@@ -104,12 +104,12 @@ for (const owner of [
 // Registry integrity is checked by npm ci; these original entry digests also
 // reject a locally rewritten package which retained the original version string.
 const originalEntries = {
-  'dsh-agent': '337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587',
-  'dsh-agent-loop': '0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0',
-  'dsh-session-store': '38f111e172b6cd403808462ee049be051b4a830f91070207002e509200f64451',
-  'dsh-session-data': '9b8cf5a5573b11192bcbda982bb88677b44f72a306d4b573f4fbfc9da640bed7',
-  'dsh-session': 'ccaca187d20608386bd1d1d0e6b6dbff0b34d78350d99f53abd126e551cc43f1',
-  'dsh-llm': '12f852f21227ccd1fdff34d7bbb88a689a3a6cb513507449cc64fbb1b49848ac',
+  'dsh-agent': 'e233ddc25a2a04da302c31cdbfdc008a2e0ec32149305203b0a4befd0e7d2d06',
+  'dsh-agent-loop': 'cdaa75fcde86dc1e6b7380862b8d38257114bef24338096434b9c570e4058b6c',
+  'dsh-session-store': '2b8945fa340e3b22fe29b2c28d9786affc3d1a2cfef283b4affa6ca627f2e2c6',
+  'dsh-session-data': 'e855af0d462880a939c00ac4d70b073e7dd3ec09da9bf535d7f89b5a341a10a0',
+  'dsh-session': '4fd9e351238c1493a1adbdb7f714f8094a333c8e8e57464f271e3a75b7acd0f8',
+  'dsh-llm': 'b23434626938745477f239bec0910eacf9fc935853a08340fd0f5ba4014a9614',
   'dsh-session-format-v3-to-v4': '9e643199d522a4fb729fe512fe60216c49cc9066ac7829590ddf27d2264e4817',
 }
 for (const [name, hash] of Object.entries(originalEntries)) {
@@ -122,9 +122,9 @@ for (const [name, hash] of Object.entries(originalEntries)) {
   )
   assert.equal(
     JSON.parse(await readFile(join(folder, 'package.json'), 'utf8')).version,
-    '0.3.0-rc.3',
+    '0.4.0-rc.1',
   )
-  assert.equal(pluginManifest.peerDependencies[key], '0.3.0-rc.3')
+  assert.equal(pluginManifest.peerDependencies[key], '0.4.0-rc.1')
   const entry = resolved.get(key)
   const actual = createHash('sha256')
     .update(await readFile(entry))
@@ -142,7 +142,7 @@ const jsonlFormat = await import(pathToFileURL(jsonlFormatEntry).href)
 assert.equal(jsonlFormat, format)
 assert.equal(
   pluginManifest.peerDependencies['@deepseek-ai/dsh-session-persistence-jsonl'],
-  '0.3.0-rc.3',
+  '0.4.0-rc.1',
 )
 assert.equal(typeof format.assertReleasedV4Relationships, 'function')
 const jsonlManifest = JSON.parse(
@@ -155,7 +155,7 @@ assert.deepEqual(jsonlManifest.exports['.'], {
   types: './lib/types/index.d.ts',
   default: './lib/index.js',
 })
-assert.equal(jsonlManifest.version, '0.3.0-rc.3')
+assert.equal(jsonlManifest.version, '0.4.0-rc.1')
 const formatManifest = JSON.parse(
   await readFile(requireFromRoot.resolve(`${formatSpecifier}/package.json`), 'utf8'),
 )

@@ -37,7 +37,7 @@ function literal(text: string): number {
 function response(chunks: readonly StreamChunk[], ending: Parameters<MaintenanceResponseAssembler['finish']>[0] = { kind: 'complete' }): MaintenanceResponse {
   const assembler = new MaintenanceResponseAssembler(route)
   for (const [time, chunk] of chunks.entries()) assembler.push({ time, chunk })
-  return assembler.finish(ending).response
+  return assembler.finish(ending, chunks.length ? true : null).response
 }
 const cold = (response: MaintenanceResponse): MaintenanceResponse => prepareMaintenanceResponse(JSON.parse(canonicalJson(response)))
 const known = (): MaintenanceResponse => prepareMaintenanceResponse({ streamOutcome: { finish: { kind: 'max-tokens' } },

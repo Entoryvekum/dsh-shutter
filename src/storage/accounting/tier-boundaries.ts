@@ -1,3 +1,4 @@
+import { correctedTokens } from '../../economics/token-correction.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { selectPriceTier } from './price-rule.js'
 import { integer, nullableText, text } from '../core/sql-domain.js'
@@ -61,10 +62,10 @@ export function acceptTierBoundaries(
   if (unclassified !== undefined) return
   for (const tier of rule.tiers.slice(1)) {
     if (
-      input < tier.lowerBoundTokens ||
+      correctedTokens(input, rule.tokenCorrection) < tier.lowerBoundTokens ||
       (reference === null
         ? priorTier === null || priorTier >= tier.tierOrdinal
-        : reference >= tier.lowerBoundTokens)
+        : correctedTokens(reference, rule.tokenCorrection) >= tier.lowerBoundTokens)
     )
       continue
     installFirstBoundary(database, rule, cycle, tier.tierOrdinal, end, input, hot, cache)
@@ -133,7 +134,8 @@ function readBoundarySupport(
   if (
     reference !== null &&
     priorTier !== null &&
-    selectPriceTier(rule, reference).tierOrdinal !== priorTier
+    selectPriceTier(rule, correctedTokens(reference, rule.tokenCorrection)).tierOrdinal !==
+      priorTier
   )
     throw new Error('Frozen hot input contradicts its actual predecessor classification')
   if (

@@ -150,7 +150,7 @@ describe('addressed historical decision/task details', () => {
   })
 
   it('does not replace a completed visible decision detail with a later real downgrade of its current block', async () => {
-    const f = await fixture(), choices = f.input.targets.map(target => ({ blockNumber: target.blockNumber, hash: Buffer.alloc(32, target.blockNumber).toString('base64url'), targetRepresentation: 'reduced' as const, retentionLevel: 1 as const }))
+    const f = await fixture(), choices = f.input.targets.map(target => ({ blockNumber: target.blockNumber, hash: Buffer.alloc(32, target.blockNumber).toString('base64url'), targetRepresentation: 'reduced' as const, retentionLevel: 2 as const }))
     const first = f.complete(choices), request = selection(first.task.started.taskStartActivityId)
     adoptBefore(f.db, f.reading(first.d))
     for (let index = 0; index < 2; index++) {
@@ -159,7 +159,7 @@ describe('addressed historical decision/task details', () => {
     }
     const original = readCallDetails(f.db, request), cut = rawCut(f.session.seq), capture = captureContext(f.db, { rawEnd: cut, blockNumbers: [] })
     const measured = acceptPrecheck(f.db, { context: { basisActivityId: capture.basisActivityId, dependsOnActivityId: capture.dependsOnActivityId!, inputTokens: 200, controlOverrides: null },
-      history: { dependsOnActivityId: capture.dependsOnActivityId!, reading: { tokens: 20000, anchorStartSeq: rawSeq(0), conversionBoundarySeq: cut, anchorOffset: 0 } },
+      history: { dependsOnActivityId: capture.dependsOnActivityId!, reading: { tokens: 60000, anchorStartSeq: rawSeq(0), conversionBoundarySeq: cut, anchorOffset: 0 } },
       blocks: f.input.targets.map(target => ({ blockNumber: target.blockNumber, sourceRepresentation: 'reduced', ratingActivityId: activityId(Number(f.db.prepare('SELECT currentRatingActivityId FROM blocks WHERE number=?').get(target.blockNumber)!.currentRatingActivityId)),
         rawContextTokens: 120, reducedContextTokens: 60, minimalContextTokens: 30, hiddenContextTokens: 10, prefixContextTokens: 5 })) }).acceptance
     const later = f.task(measured.contextMeasurementActivityId, measured.samples.map(sample => ({ blockNumber: sample.blockNumber, measurementActivityId: sample.activityId })), undefined, true), completed = finishDecision(f, later)

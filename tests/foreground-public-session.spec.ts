@@ -130,9 +130,12 @@ describe('real public foreground response and DSH usage through cold read and pa
         : { status: 'known', amount: quantities.uncachedInput + quantities.cacheRead + quantities.cacheWrite + quantities.output * 2,
           knownSubtotal: quantities.uncachedInput + quantities.cacheRead + quantities.cacheWrite + quantities.output * 2 })
       if (sample.body) expect(saved.detail.local?.visibleOutputTokens).toBeGreaterThan(0)
-      else expect(saved.detail.local?.visibleOutputTokens).toBeNull()
-      expect(saved.detail.local?.reasoningTokens).toBe(sample.body ? 0 : null)
-      expect(saved.detail.localBill.status).toBe(sample.body ? 'known' : 'unknown')
+      else {
+        expect(saved.detail.local?.visibleOutputTokens).toBe(0)
+        expect(saved.detail.localBill.amount).toBe(saved.detail.local!.inputTokens)
+      }
+      expect(saved.detail.local?.reasoningTokens).toBe(0)
+      expect(saved.detail.localBill.status).toBe('known')
       expect(saved.settlement).toMatchObject({ hasBillingEvidence: Number(sample.H), priceActivityId: saved.detail.originalPrice.activityId, tierOrdinal: 0 })
       expect(saved.pending).toEqual([])
       first = false

@@ -6,6 +6,8 @@
 
 ## 1. 计算分层与输入输出
 
+`economics/token-correction.ts` 统一整数长度与有符号差额的换算。等待聚合保留原始 token 数，按原价分组换算金额。跨档证据保留原始长度，从价格采用取得系数后才比较档位和计算金额。质量判断用已采用的当前读数、基线和首次耗尽引用各自的来源，不从当前配置重算旧测量。
+
 | 层 | 主要实现位置 | 输入与输出责任 |
 | --- | --- | --- |
 | 纯领域计算 | src/economics/的amount、history、cache、prices、quality、volume、tier-correction等 | 固定证据与数值→带状态金额、准入或逐项比较；无IO、不分配活动 |

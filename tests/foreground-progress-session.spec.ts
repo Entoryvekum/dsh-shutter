@@ -193,8 +193,8 @@ it('joins the preceding Source actual before a genuine same-step retry even when
       if (input.agent === fixture.agent && ++requests === 2) retryRequest.resolve()
       return next()
     }, { prepend: true })
-    stopRetry = f.ctx.on('agent/request-error', async ({ agent, turn, step }, next) => {
-      if (agent !== fixture.agent) return next()
+    stopRetry = f.ctx.on('agent/request-finish', async ({ agent, turn, step, reason }, next) => {
+      if (reason.kind !== 'error' || agent !== fixture.agent) return next()
       steps.push({ turn, step }); return { kind: 'retry' as const }
     })
     generation = f.generate('Actual same-step retry must join its preceding owner.')

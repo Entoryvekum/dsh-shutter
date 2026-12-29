@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import type { PreparationRecord } from '../src/maintenance/preparation-records.js'
+import type { summaryRecords } from './preparation-record-fixture.js'
+type PreparationRecord=ReturnType<typeof summaryRecords>[number]
 import { maintenanceKind } from './maintenance-context.js'
 import { executeTool } from './tool-fixture.js'
 import { maintenancePublicFixture as fixture } from './maintenance-public-fixture.js'
@@ -38,7 +39,7 @@ describe('complete model batches through actual Runtime, Source and SQL', () => 
         for await (const chunk of Reflect.apply(original, f.adapter, [request])) {
           if (summary && chunk.type === 'block-end' && chunk.block.type === 'text') {
             const document = JSON.parse(chunk.block.text) as { records: PreparationRecord[] }
-            yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ records: document.records.filter(record => round === 1 ? record.id === 1 || record.type === 'inventory' : record.id === 2 && record.type !== 'inventory') }) } }
+            yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ records: document.records.filter(record => round === 1 ? record.block === 1 || record.kind === 'reduced' : record.block === 2 && record.kind !== 'reduced') }) } }
           } else if (summary && round === 1 && chunk.type === 'finish') yield { ...chunk, reason: { kind: finish } }
           else yield chunk
         }
@@ -79,16 +80,9 @@ describe('complete model batches through actual Runtime, Source and SQL', () => 
           if (summary && chunk.type === 'block-end' && chunk.block.type === 'text') {
             const document = JSON.parse(chunk.block.text) as { records: PreparationRecord[] }
             for (const record of document.records) {
-              if (record.type === 'inventory') {
-                if (kind === 'empty') record.entries = record.entries.filter(entry => 'check_source' in entry).map(entry => ({ ...entry,
-                  empty: { reason: 'no_substantive_information', note: 'Explicit empty reduced text in the actual model audit.' } }))
-                else {
-                  for (const entry of record.entries) if ('id' in entry) entry.anchor = 'wrong source anchor '.repeat(4)
-                  const check = record.entries.find(entry => 'check_source' in entry)!
-                  record.entries.push(check)
-                }
-              }
-              if (record.type === 'reduced') record.paragraphs = kind === 'empty' ? [] : [['unknown'], ['1.1', '1.1']]
+              if(record.kind!=='reduced') continue
+              if(kind==='empty')for(const entry of record.entries)entry.text=''
+              else record.entries[0]!.source='99.99'
             }
             yield { ...chunk, block: { ...chunk.block, text: JSON.stringify(document) } }
           } else yield chunk
@@ -103,8 +97,7 @@ describe('complete model batches through actual Runtime, Source and SQL', () => 
       expect(detail.summaryResults[0]!.minimal).toBe('Public memory.')
       if (kind === 'monitor') {
         const diagnostic = JSON.stringify(detail.calls[0]!.validations[0]!.diagnostic)
-        expect(diagnostic).toContain('32 characters'); expect(diagnostic).toContain('Repeated source check')
-        expect(diagnostic).toContain('unknown')
+        expect(diagnostic).toContain('foreign or unordered source IDs')
       }
       expect((await fetchedText(f, 'reduced')).text).toBe(expected)
       expect((await fetchedText(f, 'minimal')).text).toBe('Public memory.')

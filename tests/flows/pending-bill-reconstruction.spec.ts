@@ -19,7 +19,11 @@ type Host = Awaited<ReturnType<typeof fixture>>
 const name = 'pending_tool'
 const sessionId = 'pending-tool-settlement'
 
-async function* step(first: boolean): AsyncGenerator<StreamChunk> {
+async function* step(first: boolean, timeout: boolean): AsyncGenerator<StreamChunk> {
+  if (!first && timeout) {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'No body' } } }
+    return
+  }
   yield {
     type: 'block-end',
     index: 0,
@@ -70,7 +74,7 @@ async function bills(f: Host) {
 
 // The real SQL worker still receives the command once. Snapshot the database
 // immediately before the second output is accepted, without editing any rows.
-async function capture(f: Host, path: string) {
+async function capture(f: Host, path: string, timeout: boolean) {
   const unregister = f.ctx.tools.register(
     defineContentToolFixture({
       name,
@@ -83,7 +87,7 @@ async function capture(f: Host, path: string) {
   )
   let replies = 0,
     calculations = 0
-  f.setHook(async () => step(++replies === 1))
+  f.setHook(async () => step(++replies === 1, timeout))
   const stop = f.sql.watch({
     async beforeSend(command) {
       if (command.kind !== 'accept-local-call-entry' || ++calculations !== 2) return
@@ -99,10 +103,15 @@ async function capture(f: Host, path: string) {
     await f.generate('read one report')
     const view = await f.settleForeground(f.agent)
     expect(f.trace).toEqual(['foreground', 'foreground'])
-    expect(view.provider.purposes.foreground.knownSubtotal).toBe(37 + 2 * 5 + 131 + 2 * 11)
+    expect(view.provider.purposes.foreground.knownSubtotal).toBe(37 + 2 * 5 + (timeout ? 0 : 131 + 2 * 11))
     expect(calculations).toBe(2)
     const complete = await bills(f)
     expect(complete.local).toHaveLength(2)
+    if (timeout) {
+      expect(complete.local[1]).toMatchObject({ reasoningTokens: 0n, visibleOutputTokens: 0n })
+      expect(view.local.purposes.foreground.status).toBe('known')
+      expect(view.provider.purposes.foreground.status).toBe('unknown')
+    }
     expect(complete.pending).toEqual([])
     const saved = new DatabaseSync(path, { readOnly: true, readBigInts: true })
     try {
@@ -121,15 +130,19 @@ async function capture(f: Host, path: string) {
   }
 }
 
-it.each([false, true])(
-  'restores the outstanding second step of a tool turn only with its original input (changed result = %s)',
-  async (changed) => {
+it.each([
+  { changed: false, timeout: false },
+  { changed: true, timeout: false },
+  { changed: false, timeout: true },
+])(
+  'restores the outstanding second step of a tool turn only with its original input (changed result = $changed, timeout = $timeout)',
+  async ({ changed, timeout }) => {
     const f = await fixture({ sessionId })
     let reopened: Host | undefined
     try {
       const root = join(f.root, 'snapshot')
       const dbRoot = await materializeStorageRoot(join(root, 'storage'))
-      const { view, complete } = await capture(f, sessionPaths(dbRoot, sessionId).databasePath)
+      const { view, complete } = await capture(f, sessionPaths(dbRoot, sessionId).databasePath, timeout)
       const events = await lifecyclePrefix(f, f.agent)
       expect(events.filter((e) => e.type === 'tool/result')).toHaveLength(1)
       const surviving = changed

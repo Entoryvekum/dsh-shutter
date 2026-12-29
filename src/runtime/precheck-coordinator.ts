@@ -3,8 +3,8 @@ import type { RuntimeForcedDecision } from './forced-decision.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContextMeter } from '../measurement/context-meter.js'
 import type { CallInputMaterial } from '../call/call-input-reconstruction.js'
-import { DEFAULT_CONTEXT_QUALITY_POLICY } from '../economics/context-quality.js'
-import { exceedsDecisionThreshold } from '../economics/comparison.js'
+import { isContextExhausted } from '../economics/context-quality.js'
+import { decisionThreshold } from '../economics/comparison.js'
 import { validatePreparationVolume } from '../economics/volume.js'
 import { summaryBatches } from './summary-batches.js'
 import {
@@ -15,8 +15,8 @@ import { MaintenanceTaskFailure } from '../maintenance/maintenance-task-failure.
 import type { RolloverTolerance } from '../maintenance/preparation-schedule.js'
 import {
   createRequestControlOverrides,
+  parseRequestControlOverrides,
   captureMeterControls,
-  fixMeterSource,
   nativeRequestControls,
 } from '../call/request-controls.js'
 import type { FixedSourceRequestControls } from '../call/request-controls.js'
@@ -143,6 +143,8 @@ export class PrecheckCoordinator {
     this.binding.assertCurrent()
     requestSignal.throwIfAborted()
     const { binding } = this
+    const route = this.requestControls.selection
+    const correction = route && readRuntimePrice(this.prices, route)?.tokenCorrection
     const actual = binding.run(async (signal) =>
       Promise.resolve().then(async () => {
         const pending = await binding.ordered.captureCurrent(() =>
@@ -159,7 +161,7 @@ export class PrecheckCoordinator {
         }
         signal.throwIfAborted()
         if (requestSignal.aborted) return
-        await this.boundary.prepare(requestSignal, signal)
+        await this.boundary.prepare(requestSignal, signal, correction)
       }),
     )
     this.intake.retainSource(binding, actual)
@@ -242,7 +244,7 @@ export class PrecheckCoordinator {
     const force = recovery === undefined && this.maintenance.takeForceIntent()
     const surface = this.sourceWindow.projectionSources.capturePublic(agent.session)
     const rawEnd = rawCut(surface.rawEnd)
-    const logged = fixMeterSource(controls, historical, this.intake.effortMapping)
+    const logged = this.intake.fixContextControls(controls, historical)
     const overrides = createRequestControlOverrides(logged)
     const native = nativeRequestControls(captureMeterControls(logged))
     const definitions = captureProjectionDefinitions(agent.ctx.sessions.messageProjections)
@@ -458,15 +460,29 @@ export class PrecheckCoordinator {
         for await (const batch of summaryBatches(targets, this.binding.signal))
           work.summaries.push(batch)
       }
-      if (
-        comparison != null &&
-        exceedsDecisionThreshold(
-          comparison.comparison.Hmin,
-          comparison.cache.Kcache,
-          this.tolerance.lower,
-        ) &&
-        (await this.sameCurrentCandidates(accepted, selected.economic))
-      ) {
+      const gate =
+        comparison == null
+          ? null
+          : decisionThreshold(
+              comparison.comparison.Hmin,
+              comparison.cache.Kcache,
+              this.tolerance.lower,
+            )
+      // A live observation for this reader only. Never used as authorization or persisted.
+      const readers = this.binding.readRuntime()
+      if (readers)
+        this.agent.ctx.emit(
+          'shutter/decision-threshold',
+          readers,
+          gate === null
+            ? null
+            : {
+                contextMeasurementActivityId: accepted.contextMeasurementActivityId,
+                benefit: gate.benefit,
+                threshold: gate.threshold,
+              },
+        )
+      if (gate?.exceeded && (await this.sameCurrentCandidates(accepted, selected.economic))) {
         work.decision = await this.binding.store.beginDecisionTask({
           contextMeasurementActivityId: accepted.contextMeasurementActivityId,
           schedulingRoute: { provider: fixed.controls.provider!, model: fixed.controls.model! },
@@ -662,15 +678,14 @@ export class PrecheckCoordinator {
     ) {
       throw new Error('Manual precheck lost its fixed current silence')
     }
-    if (
-      (mode.mode === 'silenced' && recovery === undefined) ||
+    const exhausted =
       capture.quality.firstExhaustion !== null ||
-      ordinary.inputTokens >= DEFAULT_CONTEXT_QUALITY_POLICY.limitTokens
-    ) {
-      if (
-        capture.quality.firstExhaustion !== null ||
-        ordinary.inputTokens >= DEFAULT_CONTEXT_QUALITY_POLICY.limitTokens
-      ) {
+      isContextExhausted(
+        ordinary.inputTokens,
+        parseRequestControlOverrides(ordinary.controlOverrides)?.tokenCorrection,
+      )
+    if (exhausted || (mode.mode === 'silenced' && recovery === undefined)) {
+      if (exhausted) {
         this.maintenance.stopBackground(
           new Error('Background maintenance stopped by the accepted hard context limit'),
         )

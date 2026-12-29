@@ -7,7 +7,7 @@ import {
   maintenancePublicFixture as fixture,
   maintenanceReadDatabase,
 } from '../maintenance-public-fixture.js'
-import { auditFixture } from '../preparation-record-fixture.js'
+import { summaryRecords } from '../preparation-record-fixture.js'
 import { requestedBlocks } from '../preparation-hints.js'
 
 type Host = Awaited<ReturnType<typeof fixture>>
@@ -58,7 +58,7 @@ it('ages L1–L4 from one shared seal using the whole original conversation acro
     f.setHook(async (request, kind) => {
       if (kind !== 'preparation') return
       const records = requestedBlocks(request).flatMap((t, i) =>
-        auditFixture(
+        summaryRecords(
           t.id,
           t.hash,
           'Report ' + t.id,

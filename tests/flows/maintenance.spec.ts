@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
 import type {} from '@deepseek-ai/dsh-ptc-runtime'
 import { LlmError, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { expect, it, vi } from 'vitest'
 import { waitForExecution } from '../../src/runtime/execution.js'
 import { maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
 import { duplicateCalls, modelText, summaryPart } from '../maintenance-adversary.js'
+import { maintenanceTask } from '../maintenance-context.js'
 
 it('keeps the summary model through a repair and uses the new selection on the next turn', async () => {
   const f = await fixture()
@@ -22,6 +24,22 @@ it('keeps the summary model through a repair and uses the new selection on the n
     await f.generate('start the originally selected model')
     await f.generate('use new model for the next turn')
     expect(models).toEqual(['fixed', 'fixed'])
+    const prompt = maintenanceTask(f.adapter.maintenanceRequests[0]!)!.instruction
+    const authored = readFileSync(
+      new URL('../../prompt/batch.md', import.meta.url),
+      'utf8',
+    ).replaceAll('\r\n', '\n')
+    const [prefix, suffix] = authored.split('${JSON.stringify(block_index)}')
+    expect(prompt.startsWith(prefix!)).toBe(true)
+    expect(prompt.endsWith(suffix!)).toBe(true)
+    const index = JSON.parse(prompt.slice(prefix!.length, -suffix!.length))
+    expect(index[0].source_units[0][1][0]).toBe('1.1')
+    const example = JSON.parse(prompt.split('```json\n')[1]!.split('\n```')[0]!)
+    expect(example.records.map((row: { kind: string }) => row.kind)).toEqual([
+      'reduced',
+      'minimal',
+      'rating',
+    ])
     expect(f.adapter.requests.at(-1)?.model).toBe('cheap')
     const [task] = await f.summaries()
     const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
@@ -182,11 +200,152 @@ it('user cancellation during a decision retains usage without a model failure', 
   }
 })
 
+it('repairs only illegal transitions and ratings and persists the corrected levels through restart', async () => {
+  let f = await fixture()
+  try {
+    await f.seed(4)
+    const blocks = await f.blocks()
+    const proposal = (id: number, representation: string, retentionLevel: number) => ({
+      id,
+      hash: blocks[id - 1]!.hash.slice(0, 8),
+      representation,
+      rating: { retentionLevel },
+    })
+    const requests: GenerateOptions[] = []
+    f.setHook(async (request, kind) => {
+      if (kind !== 'decision') return
+      requests.push(request)
+      const decisions =
+        requests.length === 1
+          ? [
+              proposal(1, 'raw', 4),
+              proposal(2, 'reduced', 1),
+              proposal(3, 'minimal', 3),
+              { id: 4, hash: blocks[3]!.hash.slice(0, 8), representation: 'hidden' },
+            ]
+          : [proposal(2, 'reduced', 2), proposal(3, 'reduced', 2), proposal(4, 'reduced', 2)]
+      return modelText(JSON.stringify({ decisions }))
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('repair invalid ratings before applying any replacements')
+    await f.settleForeground(f.agent)
+    expect(requests).toHaveLength(2)
+    const targets = [1, 2, 3, 4].map((id) => ({
+      id,
+      hash: blocks[id - 1]!.hash.slice(0, 8),
+      representation: 'raw',
+    }))
+    for (const request of requests) {
+      const instruction = maintenanceTask(request)!.instruction
+      expect(JSON.parse(instruction.trimEnd().split('\n').at(-1)!)).toEqual(targets)
+    }
+    const feedback = requests[1]!.messages
+      .flatMap((message) =>
+        message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
+      )
+      .join('\n')
+    expect(feedback).toContain(
+      'Block 2: For reduced, set rating.retentionLevel to an integer from 2 through 4.',
+    )
+    for (const id of [3, 4])
+      expect(feedback).toContain(`Block ${id}: For a raw block, choose raw or reduced.`)
+    const remaining = [2, 3, 4].map((id) => ({ id, hash: blocks[id - 1]!.hash.slice(0, 8) }))
+    expect(feedback).toContain(
+      `Submit only the remaining blocks: ${JSON.stringify(remaining)}. Accepted blocks: [1].`,
+    )
+    const tasks = await f.decisions()
+    expect(tasks).toHaveLength(1)
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
+      kind: 'decision-task',
+      taskStartActivityId: tasks[0]!.startActivityId,
+    })
+    expect(detail.calls).toHaveLength(2)
+    expect(detail.decision!.authorizedBlockNumbers).toEqual([2, 3, 4])
+    const expected = [
+      { representation: 'raw', rating: { retentionLevel: 4 } },
+      { representation: 'reduced', rating: { retentionLevel: 2 } },
+      { representation: 'reduced', rating: { retentionLevel: 2 } },
+      { representation: 'reduced', rating: { retentionLevel: 2 } },
+    ]
+    expect((await f.blocks()).slice(0, 4)).toMatchObject(expected)
+    expect(f.replacements()).toHaveLength(3)
+    await f.dispose()
+    f = await fixture({ root: f.root, resume: true })
+    await f.generate('continue after the corrected decision')
+    await f.settleForeground(f.agent)
+    expect((await f.blocks()).slice(0, 4)).toMatchObject(expected)
+    expect(f.trace).toEqual(['foreground'])
+    expect(f.replacements()).toHaveLength(3)
+
+    // Age the three L2 blocks through real inputs, then hide one directly from reduced.
+    await f.generate('age '.repeat(33000))
+    const later: GenerateOptions[] = []
+    f.setHook(async (request, kind) => {
+      if (kind !== 'decision') return
+      later.push(request)
+      const targets = JSON.parse(
+        maintenanceTask(request)!.instruction.trimEnd().split('\n').at(-1)!,
+      ) as { id: number; hash: string }[]
+      const decisions =
+        later.length === 1
+          ? [
+              proposal(2, 'minimal', 2),
+              { id: 3, hash: blocks[2]!.hash.slice(0, 8), representation: 'hidden' },
+              proposal(4, 'reduced', 4),
+              ...targets
+                .filter((t) => t.id > 4)
+                .map(({ id, hash }) => ({
+                  id,
+                  hash,
+                  representation: 'raw',
+                  rating: { retentionLevel: 4 },
+                })),
+            ]
+          : [proposal(2, 'minimal', 3)]
+      return modelText(JSON.stringify({ decisions }))
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('review the reduced blocks')
+    await f.settleForeground(f.agent)
+    expect(later).toHaveLength(2)
+    const followup = later[1]!.messages
+      .flatMap((message) =>
+        message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
+      )
+      .join('\n')
+    expect(followup).toContain(
+      'Block 2: For minimal, set rating.retentionLevel to an integer from 3 through 4.',
+    )
+    expect(followup).toContain(
+      `Submit only the remaining blocks: ${JSON.stringify(remaining.slice(0, 1))}.`,
+    )
+    expect((await f.blocks()).slice(1, 4)).toMatchObject([
+      { representation: 'minimal', rating: { retentionLevel: 3 } },
+      { representation: 'hidden', rating: null },
+      { representation: 'reduced', rating: { retentionLevel: 4 } },
+    ])
+    expect(f.replacements()).toHaveLength(5)
+  } finally {
+    await f.dispose()
+  }
+})
+
 it('uses JSON under the official PTC executor and never runs a proposed program', async () => {
   const f = await fixture({ ptc: true })
   try {
     const run = vi.spyOn(f.ctx.ptcRuntime, 'run')
     await f.seed()
+    const [block] = await f.blocks()
+    const targets = [
+      {
+        id: 1,
+        hash: block!.hash.slice(0, 8),
+        representation: 'raw',
+      },
+    ]
+    const expected = readFileSync(new URL('../../prompt/decision.md', import.meta.url), 'utf8')
+      .replaceAll('\r\n', '\n')
+      .replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(targets))
     const requests: GenerateOptions[] = []
     f.setHook(async (request, kind) => {
       if (kind !== 'decision') return
@@ -215,7 +374,7 @@ it('uses JSON under the official PTC executor and never runs a proposed program'
     for (const request of requests) {
       expect(request.tools?.map((tool) => tool.name)).toEqual(['run_code'])
       expect(request.tools).toEqual(f.adapter.requests[0]!.tools)
-      expect(JSON.stringify(request.messages)).toContain('Return one valid JSON object')
+      expect(maintenanceTask(request)?.instruction).toBe(expected)
     }
     expect(JSON.stringify(requests[1]!.messages)).toContain('No tools were executed')
     expect(JSON.stringify(requests[1]!.messages)).not.toContain('ptc-run-code-proposal')
@@ -237,7 +396,7 @@ it('uses JSON under the official PTC executor and never runs a proposed program'
 
 it.each([
   'invalid JSON',
-  'empty paragraph',
+  'missing source ID',
   'duplicate tool calls',
   'truncated empty shell',
   'repeated truncation',
@@ -255,8 +414,8 @@ it.each([
       if (attempts > (scenario === 'repeated truncation' ? 2 : 1)) return
       if (scenario === 'duplicate tool calls') return duplicateCalls()
       if (scenario === 'invalid JSON') return modelText('invalid')
-      if (scenario === 'empty paragraph') return summaryPart(request, 'empty paragraph')
-      return summaryPart(request, scenario === 'repeated truncation' ? 'inventory' : 'shell')
+      if (scenario === 'missing source ID') return summaryPart(request, 'missing source ID')
+      return summaryPart(request, scenario === 'repeated truncation' ? 'reduced' : 'shell')
     })
     f.ctx.shutter.requestRollover(f.agent.session)
     await f.generate('a bad summary is a task problem')
@@ -282,14 +441,14 @@ it.each([
       expect((await f.overview()).maintenance.mode).toBe('silenced')
       return
     }
-    // A shell with no fragments or new field values cannot advance a continuation.
+    // A shell with no entries or new field values cannot advance a continuation.
     expect(
       detail.calls.flatMap((call) =>
         call.validations.flatMap((v) => v.targets.map((t) => t.status)),
       ),
     ).not.toContain('partial')
-    if (scenario === 'empty paragraph') {
-      // The inventory is complete. Invalid grouping cannot discard text or cost a repair.
+    if (scenario === 'missing source ID') {
+      // Readable entries are complete. Missing references cannot discard text or cost a repair.
       expect(attempts).toBe(1)
       expect(detail.calls[0]!.validations[0]?.targets[0]?.status).toBe('accepted')
       expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain('draft')
@@ -314,12 +473,17 @@ it.each([
 
 it('retains new material across two truncations and repairs one empty decision without replaying the summary', async () => {
   const f = await fixture()
+  // DSH lowers the requested output cap to fit the actual context, then
+  // includes that lowered value on max-tokens finishes.
+  vi.spyOn(f.adapter, 'resolveModel').mockImplementation(async (provider, id) => ({
+    provider, id, name: id, context: { contextWindow: 1_000_000 }, defaultMaxTokens: 999_999,
+  }))
   const summaries: GenerateOptions[] = []
   const decisions: GenerateOptions[] = []
   const stop = f.ctx.on('shutter/maintenance-error', async () => 'silence' as const)
   try {
     await f.seed()
-    const parts = ['inventory', 'minimal', 'rating'] as const
+    const parts = ['reduced', 'minimal', 'rating'] as const
     f.setHook(async (request, kind) => {
       if (kind === 'preparation') {
         const part = parts[summaries.length]
@@ -335,6 +499,7 @@ it('retains new material across two truncations and repairs one empty decision w
     await f.generate('Allow distinct stages of a single model answer.')
     await f.settleForeground(f.agent)
     expect(summaries).toHaveLength(3)
+    expect(summaries[0]!.maxTokens).toBeLessThan(999_999)
     expect(decisions).toHaveLength(2)
     for (const response of summaries.slice(1)) {
       const feedback = JSON.stringify(response.messages.at(-1))
@@ -389,7 +554,7 @@ it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
         // A ninth call succeeds, making a missing limit fail the test without hanging.
         if (attempts.length > 8) return
         return scenario === 'alternating truncation'
-          ? summaryPart(request, 'inventory', attempts.length % 2 ? 'A' : 'B')
+          ? summaryPart(request, 'reduced', attempts.length % 2 ? 'A' : 'B')
           : modelText('{}')
       })
       f.ctx.shutter.requestRollover(f.agent.session)

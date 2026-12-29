@@ -23,9 +23,16 @@ export function isAdmissionInput(
  * input observed since attachment is held by the DSH barrier and may be admitted.
  * Accepted conversational messages always prevent retroactive enrollment.
  */
-export function canAwaitFirstInput(events: readonly SessionEvent[], observedAt: number): boolean {
+export function canAwaitFirstInput(
+  events: readonly SessionEvent[],
+  observedAt: number,
+  inheritedInboxEnd = 0,
+): boolean {
   return !events.some((event) => {
-    if (event.seq < observedAt && isAdmissionInput(event)) return true
+    // An inherited inbox entry never delivers the child's own first task.
+    // Still check the whole prefix for real conversational messages.
+    if (event.seq >= inheritedInboxEnd && event.seq < observedAt && isAdmissionInput(event))
+      return true
     if (
       event.type === 'assistant/message' ||
       event.type === 'assistant/attempt' ||

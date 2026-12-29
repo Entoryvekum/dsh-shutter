@@ -1,3 +1,4 @@
+import { correctedTokens } from '../../economics/token-correction.js'
 import { isSafeInteger } from '../../validation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session'
@@ -254,7 +255,10 @@ export function finishForegroundCall(
         hasBillingEvidence: prepared.billing,
         priceActivityId: rule.activityId,
         tierOrdinal:
-          input.inputTokens === null ? null : selectPriceTier(rule, input.inputTokens).tierOrdinal,
+          input.inputTokens === null
+            ? null
+            : selectPriceTier(rule, correctedTokens(input.inputTokens, rule.tokenCorrection))
+                .tierOrdinal,
       })
       changes.settle()
       changes.save()
@@ -295,7 +299,10 @@ function replayForegroundEnd(
       )
       .get(source.endActivityId)
     const tier =
-      input.inputTokens === null ? null : selectPriceTier(rule, input.inputTokens).tierOrdinal
+      input.inputTokens === null
+        ? null
+        : selectPriceTier(rule, correctedTokens(input.inputTokens, rule.tokenCorrection))
+            .tierOrdinal
     if (settlement === undefined) throw new Error('Accepted foreground end lost its settlement')
     if (
       integer(settlement.hasBillingEvidence) !== Number(prepared.billing) ||

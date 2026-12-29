@@ -3,7 +3,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { ContextMeter } from '../measurement/context-meter.js'
 import { readBlockTag } from './block-tag.js'
-import { BLOCK_SEAL_THRESHOLD_TOKENS, canSealMessages } from './seal-boundary.js'
+import { exceedsSealThreshold, canSealMessages } from './seal-boundary.js'
 import { nextOriginalBlock } from '../storage/maintenance/original-block-position.js'
 import type { OriginalBlockPosition } from '../storage/maintenance/original-block-position.js'
 import type { ContextCapture } from '../storage/accounting/context-types.js'
@@ -107,6 +107,7 @@ function sealablePrefix(
 async function proveMissingEnd(
   walk: HistoryWalk,
   provedEnd: number,
+  correction: number | undefined,
   meter: ContextMeter,
   signal: AbortSignal,
 ): Promise<void> {
@@ -150,7 +151,7 @@ async function proveMissingEnd(
       tokens = result.value
       walk.lastCount = { number: open.number, lastSeq: last.event.seq, tokens }
     }
-    if (tokens <= BLOCK_SEAL_THRESHOLD_TOKENS) return
+    if (!exceedsSealThreshold(tokens, correction)) return
   }
   throw new Error('Managed Session crossed a request without its required block end tag')
 }
@@ -200,7 +201,7 @@ function observeOriginal(walk: HistoryWalk, event: SessionEvent, from: number): 
  * Caller registers the whole returned actual in its original Binding before entering here. */
 export async function assertManagedRequestBoundaries(
   events: readonly SessionEvent[],
-  source: HistorySource,
+  source: HistorySource & Partial<Pick<ContextCapture, 'quality'>>,
   completed: CompletedBlock | null,
   meter: ContextMeter,
   signal: AbortSignal,
@@ -224,7 +225,13 @@ export async function assertManagedRequestBoundaries(
       event.seq >= from &&
       ((event.type === 'request/header' && walk.step !== undefined) || matching)
     ) {
-      await proveMissingEnd(walk, provedEnd, meter, signal)
+      await proveMissingEnd(
+        walk,
+        provedEnd,
+        source.quality?.current?.tokenCorrection,
+        meter,
+        signal,
+      )
     }
     // Header and settlement can name the same request; only settlement advances this bound.
     if (matching) walk.step!.lower = event.seq + 1

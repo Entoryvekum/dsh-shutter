@@ -21,7 +21,7 @@ describe('retrieval tools through the real DSH agent and result log', () => {
       })
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('retrieval-tool-log'),
         agentOptions: { provider: 'startup-test', model: 'fixed' } })
-      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'historical exact evidence '.repeat(1500) }] }))
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'historical exact evidence '.repeat(2150) }] }))
       await agent.whenIdle()
       const before = agent.session.snapshotEvents(), serialized = JSON.stringify(before)
       agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Read the earlier evidence.' }] }))
@@ -34,7 +34,7 @@ describe('retrieval tools through the real DSH agent and result log', () => {
       const body = result.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')
       const fetched = JSON.parse(body)
       expect(fetched.source).toMatchObject({ sessionId: agent.session.id, kind: 'block', number: 1 })
-      expect(fetched.messages[0].content).toEqual([{ type: 'text', text: 'historical exact evidence '.repeat(1500) }])
+      expect(fetched.messages[0].content).toEqual([{ type: 'text', text: 'historical exact evidence '.repeat(2150) }])
       expect(fetched.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant'])
       expect(result.data.meta).toEqual({ source: fetched.source })
       expect(f.adapter.requests.at(-1)!.messages.some(message => message.role === 'tool'
@@ -50,7 +50,7 @@ describe('retrieval tools through the real DSH agent and result log', () => {
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('retrieval-selector-error'),
         agentOptions: { provider: 'startup-test', model: 'fixed' } })
-      for (const text of ['original evidence '.repeat(2500), 'close the first range']) {
+      for (const text of ['original evidence '.repeat(3500), 'close the first range']) {
         agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
         await agent.whenIdle()
       }

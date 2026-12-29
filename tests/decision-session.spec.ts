@@ -9,13 +9,17 @@ type Fixture = Awaited<ReturnType<typeof fixture>>
 
 /** Transform only actual model JSON. Runtime/Runner still validates the original identities,
  * complete choices, Native plan and sole SQL completion/authorization. */
-function choose(f: Fixture, representation: (block: number) => 'raw' | 'minimal') {
+function choose(f: Fixture, representation: (block: number) => 'raw' | 'reduced') {
   const stream = vi.spyOn(f.adapter, 'stream'), original = stream.getMockImplementation()!
   stream.mockImplementation(async function* (request) {
     for await (const chunk of Reflect.apply(original, f.adapter, [request])) {
       if (chunk.type === 'block-end' && chunk.block.type === 'text' && maintenanceKind(request) === 'decision') {
         const value = JSON.parse(chunk.block.text) as { decisions: { id: number; hash: string }[] }
-        yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ decisions: value.decisions.map(target => ({ ...target, representation: representation(target.id), rating: { retentionLevel: 1 } })) }) } }
+        const decisions = value.decisions.map(target => {
+          const selected = representation(target.id)
+          return { ...target, representation: selected, rating: { retentionLevel: selected === 'reduced' ? 3 : 1 } }
+        })
+        yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ decisions }) } }
       } else yield chunk
     }
   })
@@ -75,13 +79,13 @@ describe('actual final decision identities, renewal clocks and inherited applica
   })
 
   it('commits a complete mixed decision whose actual nonpositive plan is not authorized, while the independent raw renewal still takes effect', async () => {
-    const f = await fixture({ seedRepetitions: 700, minimalSummary: 'expanded minimal '.repeat(2700) })
+    const f = await fixture({ seedRepetitions: 950, reducedSummary: 'expanded reduced '.repeat(4000) })
     try {
-      await f.seed(2); choose(f, number => number === 1 ? 'raw' : 'minimal')
+      await f.seed(2); choose(f, number => number === 1 ? 'raw' : 'reduced')
       f.ctx.shutter.requestRollover(f.agent.session); await f.generate('retain the first target and reject only the real nonpositive downgrade net')
       const task = (await f.decisions()).at(-1)!, detail = await f.ctx.shutter.readCallDetails(f.agent.id, { kind: 'decision-task', taskStartActivityId: task.startActivityId })
       const d = detail.decision!, blocks = (await f.blocks()).filter(block => block.sealActivityId !== null)
-      expect(d.choices.map(choice => choice.targetRepresentation)).toEqual(['raw', 'minimal'])
+      expect(d.choices.map(choice => choice.targetRepresentation)).toEqual(['raw', 'reduced'])
       expect(d.plan).not.toBeNull(); expect(d.authorizedBlockNumbers).toEqual([]); expect(d.receipts).toEqual([])
       expect(task.endActivityId).toBe(d.activityId); expect(task.compression).toBeNull()
       const db = await maintenanceReadDatabase(f)

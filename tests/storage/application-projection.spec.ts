@@ -3,8 +3,8 @@ import type { SQLOutputValue } from 'node:sqlite'
 import { dirname, join } from 'node:path'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
-import { applicationsFixture } from './applications-fixture.js'
-import { acceptReplacement, adoptBefore, projectCompressionCompletion, projectReplacementCurrent, readPendingApplications } from '../../src/storage/maintenance/applications.js'
+import { targetConstructionFixture } from './target-construction-fixture.js'
+import { acceptReplacement, projectCompressionCompletion, projectReplacementCurrent, readPendingApplications } from '../../src/storage/maintenance/applications.js'
 import { buildReplacementCarrier } from '../../src/source/replacement-carrier.js'
 import { readPayloads } from '../../src/storage/accounting/payloads.js'
 import { SESSION_TABLE_NAMES } from '../../src/storage/core/schema.js'
@@ -19,15 +19,16 @@ function state(db: DatabaseSync) { return [...SESSION_TABLE_NAMES, 'sqlite_seque
  * Native readings. The file clone accepts original facts in receipt→after order; no external
  * checkpoint, Source driver or complete E selector/construction is claimed. */
 async function fixture(representation: 'reduced' | 'minimal' | 'hidden', count = 1) {
-  const f = await applicationsFixture({ count })
+  const f = await targetConstructionFixture({ count })
   const choices = f.input.targets.map(target => ({ blockNumber: target.blockNumber,
     hash: String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),
-    targetRepresentation: representation, retentionLevel: representation === 'hidden' ? null : 2 })) as DecisionChoice[]
-  const d = f.complete(choices).d; adoptBefore(f.db, f.reading(d))
+    targetRepresentation: representation, retentionLevel: representation === 'hidden' ? null : representation === 'minimal' ? 3 : 2 })) as DecisionChoice[]
+  const d = representation === 'reduced' ? f.authorize().d : f.authorizeFromReduced(choices)
   await backup(f.db, join(dirname(f.paths.databasePath), 'application-project.sqlite'))
   const target = new DatabaseSync(join(dirname(f.paths.databasePath), 'application-project.sqlite'), { readBigInts: true, enableForeignKeyConstraints: true })
   function insert(table: string, row: Record<string, SQLOutputValue>) {
-    const columns = Object.keys(row)
+    // table_info excludes generated columns. Recompute them from the copied source.
+    const columns = target.prepare(`PRAGMA table_info(${table})`).all().map(column => String(column.name))
     target.prepare(`INSERT INTO ${table}(${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map(column => row[column]!))
   }
   function parents(id: ActivityId, omitRating = false) {
@@ -91,7 +92,7 @@ describe('same-source receipt and compression derived projections', () => {
   })
 
   it('keeps partial receipts on the original before/quality period until the actual final after, leaving other candidates and H intact', async () => {
-    const f = await fixture('hidden', 2)
+    const f = await fixture('reduced', 2)
     try {
       const first = f.accept(2), receipt = first.result.acceptance.raw.activityId
       expect(first.result.acceptance.afterMeasurementActivityId).toBeNull()

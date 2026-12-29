@@ -16,8 +16,18 @@ export type RuntimeReadChange =
       readonly change: StoreCommit
     }
 
+export interface DecisionThresholdReading {
+  readonly contextMeasurementActivityId: number
+  readonly benefit: number | null
+  readonly threshold: number | null
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'shutter/decision-threshold'(
+      readers: SessionRuntimeReaders,
+      reading: DecisionThresholdReading | null,
+    ): void
     'shutter/runtime-read-change'(notice: RuntimeReadChange): void
   }
 }

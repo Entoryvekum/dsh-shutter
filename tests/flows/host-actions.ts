@@ -1,6 +1,6 @@
 import { generator } from '../economic-reference.js'
 
-// Only one unhidden sealed block at a time. It is always due (L0), well below
+// Only one uncompressed sealed block at a time. It is always due (L0), well below
 // automatic preparation and far below the configured cost for auto compression.
 // No production scheduler, runtime mode, or observed response drives the next step.
 export type HostAction =
@@ -23,7 +23,7 @@ export interface Expected {
   block: 'none' | 'raw' | 'prepared'
   intent: 'none' | 'force' | 'recover'
   instructions: ('silence' | 'resume')[]
-  hidden: number
+  compressed: number
   foreground: number
   tools: number
 }
@@ -33,7 +33,7 @@ export const initial: Expected = {
   block: 'none',
   intent: 'none',
   instructions: [],
-  hidden: 0,
+  compressed: 0,
   foreground: 0,
   tools: 0,
 }
@@ -99,7 +99,7 @@ export function predict(previous: Expected, action: HostAction) {
       prompts.push(action === 'summary-error' ? 'summary' : 'decision')
       state.instructions.push('silence')
     } else {
-      state.hidden++
+      state.compressed++
       state.block = 'none'
     }
   }

@@ -26,7 +26,7 @@ import {
 import { ShutterFooter } from './footer.js'
 import { ShutterAdmissionToggle } from './admission-toggle.js'
 import { ShutterActivityRow, ShutterPriceWarningRow } from './rows.js'
-import { readFooter, submissionFailure } from './view.js'
+import { readFooter, submissionFailure, subscriptionEnded } from './view.js'
 import { SessionReadView } from './session-read.js'
 import type { Activity } from './activity.js'
 import type { SessionReadSnapshot } from './view.js'
@@ -145,17 +145,19 @@ export async function apply(ctx: Context): Promise<void> {
   await ctx.inject(['remote.shutterUI', 'uiWorkspace'], installUI)
 }
 
+const emptySnapshot: UISnapshot = {
+  activities: [],
+  errors: [],
+  priceWarnings: [],
+  footers: [],
+  admissions: [],
+  publishedSessionIds: [],
+}
+
 /** Only the mounted plugin's current transport publication and original listeners live here. */
 function createObservation() {
   let current: { snapshot: UISnapshot; subscription: UISubscription } = {
-    snapshot: {
-      activities: [],
-      errors: [],
-      priceWarnings: [],
-      footers: [],
-      admissions: [],
-      publishedSessionIds: [],
-    },
+    snapshot: emptySnapshot,
     subscription: { state: 'loading' },
   }
   const listeners = new Set<() => void>()
@@ -224,12 +226,18 @@ function createSessionReads(ctx: Context, observation: Observation) {
     )
     const value = useSyncExternalStore(follow, selected?.getSnapshot ?? (() => empty))
     useEffect(() => {
-      selected?.observe(observed.snapshot, observed.subscription.state === 'ready')
+      if (observation.read() === observed)
+        selected?.observe(observed.snapshot, observed.subscription.state === 'ready')
     }, [selected, observed])
     return { ...observed, binding, view: selected, value }
   }
   return {
     useSessionRead,
+    // A replacement snapshot can arrive before React commits the disconnect.
+    // Revoke borrowed sources immediately, even if publication IDs are unchanged.
+    withdraw() {
+      for (const view of activeViews) view.observe(emptySnapshot, false)
+    },
     // Only transient view ownership changes; close actuals remain separately joined.
     retireAll() {
       for (const view of activeViews) retire(view)
@@ -300,11 +308,18 @@ function createNoticeRows(ctx: Context) {
 function installSnapshotStream(ctx: Context, observation: Observation, reads: SessionReads): void {
   let disposed = false
   const rows = createNoticeRows(ctx)
+  // Clear transient interaction handles together with the lost global snapshot.
+  const withdraw = (subscription: UISubscription) => {
+    if (disposed) return
+    rows.update(emptySnapshot)
+    reads.withdraw()
+    observation.publish(subscription, emptySnapshot)
+  }
   const stream = ctx.remote.$stream<UISnapshot>({
     name: 'shutter.ui',
     open: (signal) => ctx.remote.shutterUI.watch(signal),
-    ended: () => new Error('Shutter UI stream ended before plugin disposal'),
-    carrierFailed: () => observation.publish({ state: 'reconnecting' }),
+    ended: (accepted) => subscriptionEnded('状态订阅', accepted),
+    carrierFailed: () => withdraw({ state: 'reconnecting' }),
   })
   const update = (value: UISnapshot) => {
     const snapshot = UISnapshotSchema.parse(value)
@@ -319,12 +334,10 @@ function installSnapshotStream(ctx: Context, observation: Observation, reads: Se
       }
     } catch (cause: unknown) {
       // Transport/input errors remain explicit; disposal owns expected cancellation.
-      if (!disposed) {
-        observation.publish({
-          state: 'failed',
-          message: cause instanceof Error ? cause.message : String(cause),
-        })
-      }
+      withdraw({
+        state: 'failed',
+        message: cause instanceof Error ? cause.message : String(cause),
+      })
     }
   })()
   // Owned stream shutdown is awaited; supervision never assumes a user response.

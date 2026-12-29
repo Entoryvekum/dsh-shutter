@@ -31,13 +31,15 @@ export interface ShutterReplacement extends ReplacementCarrier {
   readonly sourceEventSeqs: readonly number[]
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Only current visible receipts use the user-message producer marker. */
     'shutter-block-representation': ReplacementCarrierMarker & {
       readonly representation: 'reduced' | 'minimal'
     }
   }
+}
+declare module '@deepseek-ai/dsh-llm/message' {
   interface SystemPromptMessageSource {
     /** SystemMessage's public role contract requires the system-prompt outer producer.
      * The explicit nested Shutter marker, not that outer kind, identifies a hidden receipt. */

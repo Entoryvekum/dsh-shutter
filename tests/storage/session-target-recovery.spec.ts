@@ -133,7 +133,7 @@ async function fixture(options: { cut?: number; gap?: boolean; preEnrollment?: b
     // This domain fixture intentionally has no protected system head. Select its real
     // prepared visible carrier instead of claiming an invalid hidden-system history.
     const task = source.task(undefined, undefined, undefined, true)
-    const d = source.completeTask(task, task.choices.map(choice => ({ ...choice, targetRepresentation: 'minimal', retentionLevel: 1 }))).d
+    const d = source.completeTask(task).d
     adoptBefore(source.db, source.reading(d))
     source.receipt(d); lastReceipt = source.receipt(d).acceptance.raw.seq
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { activityId } from '../../src/storage/primitives.js'
 import { knownAmount, notApplicableAmount, unknownAmount } from '../../src/economics/amount.js'
 import { nextRepresentationReduction, validatePreparationVolume, sampleVolumeTokens, unpreparedWaitingWeight } from '../../src/economics/volume.js'
-import { exceedsDecisionThreshold } from '../../src/economics/comparison.js'
+import { combineEconomicAmounts, decisionThreshold, exceedsDecisionThreshold } from '../../src/economics/comparison.js'
 import { sample, statistics, unprepared } from './fixtures.js'
 
 describe('fixed raw-hidden volume and unknown waiting', () => {
@@ -33,6 +33,15 @@ describe('independent preparation and decision inputs', () => {
     expect(() => validatePreparationVolume(statistics({ summarizedBlocks: 4 }), { pendingTokens: 0, pendingMeasurements: 0 })).toThrow()
     expect(() => validatePreparationVolume(stats, { pendingTokens: 70_000, pendingMeasurements: 3 })).toThrow()
     expect(() => validatePreparationVolume(statistics({ summarizedBlocks: stats.sealedBlocks }), { pendingTokens: 1, pendingMeasurements: 0 })).toThrow()
+  })
+
+  it('reports exactly the policy operands, including lower bounds and the configured tolerance', () => {
+    const { Hmin } = combineEconomicAmounts({
+      Hkv: knownAmount(11), Bnow: knownAmount(3), Hu: knownAmount(1000),
+      J: { status: 'omitted-positive', amount: null, knownSubtotal: 2 }, Hquality: unknownAmount(25),
+    })
+    expect(decisionThreshold(Hmin, knownAmount(20), 0.2)).toEqual({ benefit: 16, threshold: 16, exceeded: false })
+    expect(decisionThreshold(unknownAmount(25), knownAmount(20), 0.25)).toEqual({ benefit: null, threshold: 15, exceeded: false })
   })
 
   it('compares only the strict lower threshold, including free and unknown setup costs', () => {

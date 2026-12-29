@@ -11,13 +11,30 @@ export type PreparedKind = 'reduced' | 'minimal'
 export type BlockRepresentation = 'raw' | PreparedKind | 'hidden'
 
 export const representationRank = { raw: 3, reduced: 2, minimal: 1, hidden: 0 } as const
+
+// New proposals only. Already accepted decisions keep their historical choices.
+export function decisionTransitionError(
+  current: BlockRepresentation,
+  selected: BlockRepresentation,
+): string | undefined {
+  if (representationRank[selected] > representationRank[current])
+    return 'A decision cannot increase representation detail.'
+  if (current === 'raw' && selected !== 'raw' && selected !== 'reduced')
+    return 'For a raw block, choose raw or reduced. Supply a rating for the chosen representation.'
+  return undefined
+}
+
+/** Applies to the selected representation of a new decision, never to initial raw ratings. */
+export const minimumDecisionLevel = { raw: 1, reduced: 2, minimal: 3 } as const
 export const RepresentationChoiceSchema = z.discriminatedUnion('representation', [
-  z.strictObject({
-    representation: z.enum(['raw', 'reduced', 'minimal']),
-    rating: BlockRatingSchema.refine((rating) => rating.retentionLevel >= 1, {
-      message: 'A new retention period requires L1 through L4',
-    }),
-  }),
+  z
+    .strictObject({
+      representation: z.enum(['raw', 'reduced', 'minimal']),
+      rating: BlockRatingSchema,
+    })
+    .refine(
+      ({ representation, rating }) => rating.retentionLevel >= minimumDecisionLevel[representation],
+    ),
   z.strictObject({ representation: z.literal('hidden') }),
 ])
 export type RepresentationChoice = z.infer<typeof RepresentationChoiceSchema>

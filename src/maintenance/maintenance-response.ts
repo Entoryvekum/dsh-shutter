@@ -122,8 +122,16 @@ function safeFailure(value: unknown, fallback = 'TRANSPORT'): MaintenanceFailure
 }
 function finish(value: unknown): FinishReason {
   const input = object(value)
-  if (input.kind === 'stop' || input.kind === 'tool-calls' || input.kind === 'max-tokens')
-    fields(input, ['kind'])
+  if (input.kind === 'max-tokens') {
+    fields(input, ['kind'], ['maxTokens'])
+    if (
+      'maxTokens' in input &&
+      (typeof input.maxTokens !== 'number' ||
+        !Number.isSafeInteger(input.maxTokens) ||
+        input.maxTokens <= 0)
+    )
+      throw new TypeError('Invalid maxTokens')
+  } else if (input.kind === 'stop' || input.kind === 'tool-calls') fields(input, ['kind'])
   else if (input.kind === 'error' || input.kind === 'aborted') {
     fields(input, ['kind', 'failure'])
     failure(input.failure)
@@ -460,10 +468,13 @@ export class MaintenanceResponseAssembler {
       throw new Error('SDK tool assembly contains an unowned position')
   }
 
-  /** Pure one-shot assembly, not an IO/resource completion. A healthy actual terminal can prove
-   * empty output; an owner calling finish after a throw with no response cannot. Partial actual
-   * material remains measurable even when business validation must discard that attempt. */
-  finish(termination: MaintenanceTermination): AssembledMaintenanceResponse {
+  /** One-shot assembly after the public iterator exits. An observed pull with no body
+   * proves zero locally received output, even on timeout. It proves neither a successful
+   * response nor the provider's usage. A factory failure alone gives no such evidence. */
+  finish(
+    termination: MaintenanceTermination,
+    pullObserved: boolean | null,
+  ): AssembledMaintenanceResponse {
     if (this.completed) throw new Error('Maintenance response computation already completed')
     this.completed = true // Transient one-shot computation ownership, never persisted task state.
     const ending = object(termination)
@@ -485,7 +496,7 @@ export class MaintenanceResponseAssembler {
             : undefined))
     const endKind =
       termination.kind === 'cancelled' ? 'cancelled' : error === undefined ? 'complete' : 'error'
-    const observed = this.observedBody || healthy
+    const observed = pullObserved === true || this.observedBody || healthy
     const available =
       observed &&
       !this.order.some(

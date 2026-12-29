@@ -36,66 +36,81 @@ async function facts(f: Host, id = f.agent.id) {
   }
 }
 
-it('retains the first non-append crossing through fork, a return to the low tier, another upcrossing and restart', async () => {
-  const f = await fixture('nonappend-tier', { rolloverPrices })
-  let cold: Host | undefined
-  const highInput = 'new header' + ' apple'.repeat(5000)
-  try {
-    await f.generate('small input')
-    const restore = f.ctx.on(
-      'agent/request',
-      async (_, next) => ({ ...(await next()), system: highInput }),
-      { prepend: true },
-    )
-    try {
-      await f.generate('changed prefix')
-      await f.settleForeground(f.agent)
-    } finally {
-      restore()
-    }
-    const history = await f.prefix()
-    const cut = history.findLast((e) => deriveEventMessage(e) !== null)!
-    const original = await facts(f)
-    expect(original.calls.map((row) => row.tierOrdinal)).toEqual([0, 1])
-    expect(original.boundaries).toMatchObject([
-      {
-        crossingSettlementActivityId: original.calls[1]!.eventActivityId,
-        supportStatus: 'unsupported-prefix',
-        normalMissTokens: null,
+it.each([0.5, 1, 2])(
+  'retains the first non-append crossing through fork, return and restart (correction %s)',
+  async (correction) => {
+    const correctedPrices = {
+      models: {
+        fixed: {
+          ...rolloverPrices.models.fixed,
+          tokenCorrection: correction,
+          tiers: rolloverPrices.models.fixed.tiers.map((tier) => ({
+            ...tier,
+            lowerBoundTokens: tier.lowerBoundTokens * correction,
+          })),
+        },
       },
-    ])
-    const child = await f.ctx.shutter.forkAgent(f.scope().ctx, f.agent.id, cut.seq, {
-      sessionId: SessionId('nonappend-tier-child'),
-      agentOptions: forkRoute,
-    })
-    expect(await facts(f, child.id)).toEqual(original)
-    await f.generate('short header restored', child)
-    await f.generate('real appended content' + ' pear'.repeat(5200), child)
-    await f.settleForeground(child)
-    const continued = await facts(f, child.id)
-    expect(continued.calls.map((row) => row.tierOrdinal)).toEqual([0, 1, 0, 1])
-    expect(continued.calls.at(-1)!.hotStatus).toBe('known')
-    expect(continued.boundaries).toEqual(original.boundaries)
-    expect(await f.prefix()).toEqual(history)
-    expect(await facts(f)).toEqual(original)
-    await f.prefix(child)
-    await f.dispose()
-    cold = await fixture('nonappend-tier-reopen', {
-      root: f.root,
-      sessionId: child.id,
-      resume: true,
-      rolloverPrices,
-    })
-    expect(await facts(cold)).toEqual(continued)
-    await cold.generate('continue after restart')
-    await cold.settleForeground(cold.agent)
-    expect(cold.adapter.requests).toHaveLength(1)
-    expect((await facts(cold)).boundaries).toEqual(original.boundaries)
-  } finally {
-    await cold?.dispose()
-    await f.dispose()
-  }
-})
+    }
+    const f = await fixture('nonappend-tier', { rolloverPrices: correctedPrices })
+    let cold: Host | undefined
+    const highInput = 'new header' + ' apple'.repeat(5000)
+    try {
+      await f.generate('small input')
+      const restore = f.ctx.on(
+        'agent/request',
+        async (_, next) => ({ ...(await next()), system: highInput }),
+        { prepend: true },
+      )
+      try {
+        await f.generate('changed prefix')
+        await f.settleForeground(f.agent)
+      } finally {
+        restore()
+      }
+      const history = await f.prefix()
+      const cut = history.findLast((e) => deriveEventMessage(e) !== null)!
+      const original = await facts(f)
+      expect(original.calls.map((row) => row.tierOrdinal)).toEqual([0, 1])
+      expect(original.boundaries).toMatchObject([
+        {
+          crossingSettlementActivityId: original.calls[1]!.eventActivityId,
+          supportStatus: 'unsupported-prefix',
+          normalMissTokens: null,
+        },
+      ])
+      const child = await f.ctx.shutter.forkAgent(f.scope().ctx, f.agent.id, cut.seq, {
+        sessionId: SessionId('nonappend-tier-child'),
+        agentOptions: forkRoute,
+      })
+      expect(await facts(f, child.id)).toEqual(original)
+      await f.generate('short header restored', child)
+      await f.generate('real appended content' + ' pear'.repeat(5200), child)
+      await f.settleForeground(child)
+      const continued = await facts(f, child.id)
+      expect(continued.calls.map((row) => row.tierOrdinal)).toEqual([0, 1, 0, 1])
+      expect(continued.calls.at(-1)!.hotStatus).toBe('known')
+      expect(continued.boundaries).toEqual(original.boundaries)
+      expect(await f.prefix()).toEqual(history)
+      expect(await facts(f)).toEqual(original)
+      await f.prefix(child)
+      await f.dispose()
+      cold = await fixture('nonappend-tier-reopen', {
+        root: f.root,
+        sessionId: child.id,
+        resume: true,
+        rolloverPrices: correctedPrices,
+      })
+      expect(await facts(cold)).toEqual(continued)
+      await cold.generate('continue after restart')
+      await cold.settleForeground(cold.agent)
+      expect(cold.adapter.requests).toHaveLength(1)
+      expect((await facts(cold)).boundaries).toEqual(original.boundaries)
+    } finally {
+      await cold?.dispose()
+      await f.dispose()
+    }
+  },
+)
 
 it('blocks a first crossing after an unpriced response but allows a branch made before it to cross', async () => {
   const f = await fixture('unclassified-tier', { rolloverPrices })

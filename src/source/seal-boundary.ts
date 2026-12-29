@@ -1,7 +1,13 @@
+import { correctedTokens } from '../economics/token-correction.js'
 import type { Message } from '@deepseek-ai/dsh-llm'
 
 /** Existing strict original-content threshold, shared by live admission and history proof. */
-export const BLOCK_SEAL_THRESHOLD_TOKENS = 4_000
+export const BLOCK_SEAL_THRESHOLD_TOKENS = 6_000
+
+/** Pure threshold check, also used when validating a historical open suffix. */
+export function exceedsSealThreshold(raw: number, correction?: number): boolean {
+  return correctedTokens(raw, correction) > BLOCK_SEAL_THRESHOLD_TOKENS
+}
 
 /** Pure existing tool-boundary rule. The caller supplies genuine original messages and the
  * necessary earlier real tool-call closure, in source order; a model surface/K1 window alone

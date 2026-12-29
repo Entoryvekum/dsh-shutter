@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { maintenanceTask } from '../maintenance-context.ts'
 import { readPreparationHints } from '../preparation-hints.ts'
-import { auditFixture } from '../preparation-record-fixture.ts'
+import { summaryRecords } from '../preparation-record-fixture.ts'
 
 export const name = 'browser-test-model'
 export const inject = ['llm']
@@ -13,10 +13,11 @@ export const inject = ['llm']
 // of control.json. Maintenance pauses before delivery, foreground after the first
 // visible delta. Each release marker belongs to one scripted interruption.
 class BrowserTestAdapter extends LlmAdapter {
-  constructor(directory, contextWindow, sequence = 0) {
+  constructor(directory, contextWindow, defaultMaxTokens, sequence = 0) {
     super()
     this.directory = directory
     this.contextWindow = contextWindow
+    this.defaultMaxTokens = defaultMaxTokens
     // Transient request allocation and tool ownership only; no business state.
     this.sequence = sequence
     this.toolKeys = new Set()
@@ -38,7 +39,7 @@ class BrowserTestAdapter extends LlmAdapter {
     return {
       ...(await this.listModels(provider))[0],
       context: { contextWindow: this.contextWindow },
-      defaultMaxTokens: 65536,
+      defaultMaxTokens: this.defaultMaxTokens,
     }
   }
 
@@ -134,7 +135,8 @@ class BrowserTestAdapter extends LlmAdapter {
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
 
       let toolCall
-      if (kind === 'foreground' && settings.tool !== undefined) {
+      if (kind === 'foreground' && settings.tool !== undefined &&
+          (settings.tool.sessionId === undefined || settings.tool.sessionId === request.sessionId)) {
         const tool = settings.tool
         if (typeof tool.key !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(tool.key))
           throw new TypeError('tool.key must be a nonempty filename-safe key')
@@ -195,7 +197,7 @@ function maintenanceResponse(instruction, kind, settings) {
     if (level > 4) throw new TypeError('preparation.level must be 0..4')
     return JSON.stringify({
       records: readPreparationHints(instruction).flatMap((target) =>
-        auditFixture(
+        summaryRecords(
           target.id,
           target.hash,
           settings.reduced ?? `Prepared browser summary for block ${target.id}.`,
@@ -206,8 +208,6 @@ function maintenanceResponse(instruction, kind, settings) {
       ),
     })
   }
-  const level = integer(settings.level ?? 1, 1, 'decision.level')
-  if (level > 4) throw new TypeError('decision.level must be 1..4')
   const targets = JSON.parse(
     instruction.split('Targets (locate each block by its number and hash):\n')[1],
   )
@@ -222,6 +222,9 @@ function maintenanceResponse(instruction, kind, settings) {
             : selected
       if (!['raw', 'reduced', 'minimal', 'hidden'].includes(representation))
         throw new TypeError('Unknown decision representation')
+      const minimum = { raw: 1, reduced: 2, minimal: 3, hidden: 1 }[representation]
+      const level = integer(settings.level ?? minimum, 1, 'decision.level')
+      if (level > 4) throw new TypeError('decision.level must be 1..4')
       return {
         id: target.id,
         hash: target.hash,
@@ -245,7 +248,7 @@ export async function apply(ctx, config) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  const adapter = new BrowserTestAdapter(config.directory, integer(config.contextWindow, 1, 'contextWindow'), sequence)
+  const adapter = new BrowserTestAdapter(config.directory, integer(config.contextWindow, 1, 'contextWindow'), integer(config.defaultMaxTokens ?? 65536, 1, 'defaultMaxTokens'), sequence)
   // Registration is scoped/disposed by official Cordis; no durable state changes.
   ctx.llm.registerAdapter(['browser-test'], adapter)
   await adapter.log({

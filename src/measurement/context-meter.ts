@@ -74,8 +74,48 @@ interface JobWait {
   readonly actual: PromiseWithResolvers<void>
 }
 
+export interface SourceWindow {
+  readonly text: string
+  readonly excerpts: readonly string[]
+}
+type Windows = readonly SourceWindow[]
+type Result = number | string | MeterInspectionResult | Windows
+
+/** Pure protocol validation. A reply can only point into this exact source, in order. */
+function sourceWindows(reply: unknown, text: string, split: boolean): Windows {
+  const units = array(fields(reply, ['units']).units)
+  if (!units.length || (!split && units.length !== 1))
+    throw new TypeError('Invalid source partition size')
+  let offset = 0
+  const result = units.map((item) => {
+    const row = array(item)
+    const length = integer(row[0])
+    if (row.length !== 2 || (!length && text.length > 0))
+      throw new TypeError('Invalid source partition')
+    const piece = string(text.slice(offset, offset + length))
+    offset += length
+    const body = piece.trim()
+    const excerpts = array(row[1]).map(string)
+    if (
+      excerpts.length === 1
+        ? excerpts[0] !== body
+        : excerpts.length !== 2 ||
+          !excerpts[0] ||
+          !excerpts[1] ||
+          !body.startsWith(excerpts[0]) ||
+          !body.endsWith(excerpts[1]) ||
+          excerpts[0].length + excerpts[1].length >= body.length
+    )
+      throw new TypeError('Invalid literal source excerpts')
+    return Object.freeze({ text: piece, excerpts: Object.freeze(excerpts) })
+  })
+  if (offset !== text.length) throw new TypeError('Incomplete source partition')
+  return Object.freeze(result)
+}
+
 type MeterJob = JobWait &
   (
+    | { kind: 'source'; source: string; split: boolean; resolve: (result: Windows) => void }
     | { kind: 'count'; resolve: (tokens: number) => void }
     | { kind: 'hash'; resolve: (hash: string) => void }
     | {
@@ -194,6 +234,21 @@ export class ContextMeter {
     if (typeof text !== 'string' || !text.isWellFormed())
       return notIssued(new TypeError('Output must be well-formed Unicode'))
     return this.enqueue(`${JSON.stringify({ op: 'output', text })}\n`, 'count', signal)
+  }
+
+  /** Transient literal source tokenization uses the same cancellation and drain as counts. */
+  sourceWindows(text: string, split: boolean, signal?: AbortSignal): MeterOperation<Windows> {
+    if (this.failure) return notIssued(this.failure)
+    if (this.disposed) return notIssued(this.disposedError)
+    if (signal?.aborted) return notIssued(signal.reason)
+    if (!text.isWellFormed()) return notIssued(new TypeError('Source must be well-formed Unicode'))
+    return this.enqueue(
+      JSON.stringify({ op: 'source', text, split }) + '\n',
+      'source',
+      signal,
+      undefined,
+      { source: text, split },
+    )
   }
 
   /** Count a range of the already fixed items returned by contentInput, using its same content
@@ -339,6 +394,13 @@ export class ContextMeter {
 
   /** Counts, hashes and inspections share one FIFO and cancellation/drain ownership. */
   private enqueue(line: string, kind: 'count', signal?: AbortSignal): MeterOperation<number>
+  private enqueue(
+    line: string,
+    kind: 'source',
+    signal: AbortSignal | undefined,
+    expected: undefined,
+    source: { source: string; split: boolean },
+  ): MeterOperation<Windows>
   private enqueue(line: string, kind: 'hash', signal?: AbortSignal): MeterOperation<string>
   private enqueue(
     line: string,
@@ -348,22 +410,25 @@ export class ContextMeter {
   ): MeterOperation<MeterInspectionResult>
   private enqueue(
     line: string,
-    kind: 'count' | 'hash' | 'inspect',
+    kind: 'count' | 'hash' | 'inspect' | 'source',
     signal?: AbortSignal,
     expected?: InspectionShape,
-  ): MeterOperation<number | string | MeterInspectionResult> {
+    source?: { source: string; split: boolean },
+  ): MeterOperation<Result> {
     // Conversion can invoke a caller's attachment resolver. Recheck admission after that synchronous
     // boundary so a reentrant abort/dispose cannot leave a never-issued job waiting forever.
     if (this.failure) return notIssued(this.failure)
     if (this.disposed) return notIssued(this.disposedError)
     if (signal?.aborted) return notIssued(signal.reason)
     const actual = Promise.withResolvers<void>()
-    const result = new Promise<number | string | MeterInspectionResult>((resolve, reject) => {
+    const result = new Promise<Result>((resolve, reject) => {
       const wait = { line, settled: false, reject, signal, onAbort: undefined, actual }
       const job: MeterJob =
         kind === 'inspect'
           ? { ...wait, kind, expected: expected!, resolve }
-          : { ...wait, kind, resolve }
+          : kind === 'source'
+            ? { ...wait, kind, ...source!, resolve }
+            : { ...wait, kind, resolve }
       job.onAbort = () => {
         this.settle(job, signal!.reason)
         if (this.active !== job) {
@@ -408,15 +473,22 @@ export class ContextMeter {
 
   /** Validate one complete result before resolving or dropping its active job. */
   private acceptReply(line: string): void {
-    let result: number | string | MeterInspectionResult | Error
+    let result: Result | Error
     try {
       const reply = object(JSON.parse(line) as unknown)
-      if (Object.hasOwn(reply, 'inputError') && this.active && this.active.kind !== 'hash') {
+      if (
+        Object.hasOwn(reply, 'inputError') &&
+        this.active &&
+        this.active.kind !== 'hash' &&
+        this.active.kind !== 'source'
+      ) {
         if (Object.keys(reply).length !== 1 || !string(reply.inputError).trim())
           throw new TypeError('invalid meter input rejection')
         result = new TypeError(`context meter rejected input: ${string(reply.inputError)}`)
       } else if (this.active?.kind === 'inspect') {
         result = inspectionReply(reply, this.active.expected)
+      } else if (this.active?.kind === 'source') {
+        result = sourceWindows(reply, this.active.source, this.active.split)
       } else if (this.active?.kind === 'hash') {
         if (
           Object.keys(reply).length !== 1 ||
@@ -467,18 +539,16 @@ export class ContextMeter {
   }
 
   /** Settle once and detach cancellation, retaining cancelled active IO slots. */
-  private settle(
-    job: MeterJob,
-    cause: unknown,
-    result?: number | string | MeterInspectionResult,
-  ): void {
+  private settle(job: MeterJob, cause: unknown, result?: Result): void {
     if (job.settled) return
     job.settled = true
     if (job.onAbort) job.signal?.removeEventListener('abort', job.onAbort)
     if (result === undefined) job.reject(cause)
     else if (job.kind === 'count' && typeof result === 'number') job.resolve(result)
     else if (job.kind === 'hash' && typeof result === 'string') job.resolve(result)
-    else if (job.kind === 'inspect' && typeof result === 'object') job.resolve(result)
+    else if (job.kind === 'source' && Array.isArray(result)) job.resolve(result)
+    else if (job.kind === 'inspect' && typeof result === 'object' && 'inputs' in result)
+      job.resolve(result)
     else throw new Error('native reply does not match its job kind')
   }
 }

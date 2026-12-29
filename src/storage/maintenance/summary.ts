@@ -88,7 +88,7 @@ export function prepareSummaryValidation(
   }
   return input
 }
-/** Pure replay of canonical audit. Source/anchor monitoring is not a storage rejection;
+/** Pure replay of canonical audit. Unit reference monitoring is not a storage rejection;
  * real source verification belongs to the caller's fixed public DSH material. */
 export function prepareSummaryCompletion(original: CompleteSummary): CompleteSummary {
   const input = JSON.parse(canonicalJson(original)) as CompleteSummary
@@ -116,9 +116,9 @@ export function prepareSummaryCompletion(original: CompleteSummary): CompleteSum
     if (!result.reduced.isWellFormed() || !result.minimal.isWellFormed())
       throw new TypeError('Summary text must be well-formed Unicode')
     const audit = PreparationAuditSchema.parse(result.audit)
-    const replay = inspectPreparationAudit(audit, [])
+    const replay = inspectPreparationAudit(audit)
     if (
-      audit[0].id !== result.blockNumber ||
+      audit[0].block !== result.blockNumber ||
       replay.reduced !== result.reduced ||
       replay.minimal !== result.minimal ||
       replay.rating.retentionLevel !== result.retentionLevel

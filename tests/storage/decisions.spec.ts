@@ -55,7 +55,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
     expect(input.choices).toEqual(f.capture.choices)
     expect(input.liveReferences).toEqual([{ startActivityId: f.task.call.startActivityId, participation: 'pulled' }])
     for (const bad of [{ ...f.capture, extra: true }, { ...f.capture, taskStartActivityId: 0 }, { ...f.capture, callEndActivityId: -1 },
-      { ...f.capture, choices: [] }, { ...f.capture, choices: [{ ...f.capture.choices[0]!, retentionLevel: 1 }] },
+      { ...f.capture, choices: [] }, { ...f.capture, choices: [{ ...f.capture.choices[0]!, targetRepresentation: 'hidden', retentionLevel: 1 }] },
       { ...f.capture, planInputTokens: -1 }, { ...f.capture, liveReferences: [{ startActivityId: 1, participation: 'unknown' }] }]) {
       expect(() => prepareCaptureDecisionEconomics(bad as CaptureDecisionEconomics)).toThrow(TypeError)
     }
@@ -113,10 +113,10 @@ describe('complete original decision / frozen economics / permanent authorizatio
       return captured.targets.map(t=>t.targetRepresentation)
     }
     expect(read(old)).toEqual(['reduced'])
-    expect(read(f.measure(301).contextMeasurementActivityId)).toEqual(['hidden'])
+    expect(read(f.measure(301).contextMeasurementActivityId)).toEqual(['reduced'])
     expect(f.db.prepare('SELECT COUNT(*) n FROM pending_applications').get()!.n).toBe(0n)
     expect(f.db.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(60n)
-    expect(f.db.prepare('SELECT targetRepresentation FROM decision_choices WHERE decisionActivityId=? ORDER BY blockNumber').all(result.acceptance.decisionActivityId)).toEqual([{ targetRepresentation: 'raw' }, { targetRepresentation: 'hidden' }])
+    expect(f.db.prepare('SELECT targetRepresentation FROM decision_choices WHERE decisionActivityId=? ORDER BY blockNumber').all(result.acceptance.decisionActivityId)).toEqual([{ targetRepresentation: 'raw' }, { targetRepresentation: 'reduced' }])
     expect(completeDecision(f.db, input).changed).toBe(false)
   })
 
@@ -289,6 +289,28 @@ describe('complete original decision / frozen economics / permanent authorizatio
     expect(completeDecision(f.db, updated).changed).toBe(true)
   })
 
+  it.each(['minimal', 'hidden'] as const)(
+    'rejects raw to %s at capture and commit without consuming the task',
+    async (targetRepresentation) => {
+      const f = await fresh({}, targetRepresentation === 'hidden')
+      const choices = f.input.choices.map((choice, i) =>
+        i === 0
+          ? choice
+          : targetRepresentation === 'hidden'
+            ? { ...choice, targetRepresentation, retentionLevel: null }
+            : { ...choice, targetRepresentation, retentionLevel: 4 as const },
+      )
+      const before = f.db.prepare('SELECT COUNT(*) n FROM activities').get()
+      expect(() => captureDecisionEconomics(f.db, { ...f.capture, choices })).toThrow(
+        'choose raw or reduced',
+      )
+      expect(() => completeDecision(f.db, { ...f.input, choices })).toThrow('choose raw or reduced')
+      expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()).toEqual(before)
+      expect(f.db.prepare('SELECT COUNT(*) n FROM decisions').get()!.n).toBe(0n)
+      expect(completeDecision(f.db, f.input).changed).toBe(true)
+    },
+  )
+
   it.each(['wrong-source', 'missing-route', 'duplicate-route', 'observed-unknown', 'wrong-length', 'wrong-coverage', 'coverage-order', 'visible-L0', 'hidden-rating'] as const)('rejects %s witnesses without a partial accepted decision', async kind => {
     const f = await fresh(), input = structuredClone(f.input) as any
     if (kind === 'wrong-source') input.economics.routes[0].comparisons[0].source.callStartActivityId++
@@ -299,7 +321,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
     else if (kind === 'wrong-coverage') input.plan.coverage[0].id = '999'
     else if (kind === 'coverage-order') input.plan.coverage.reverse()
     else if (kind === 'visible-L0') input.choices[0] = { ...input.choices[0], targetRepresentation: 'raw', retentionLevel: 0 }
-    else input.choices[0].retentionLevel = 1
+    else input.choices[0] = { ...input.choices[0], targetRepresentation: 'hidden', retentionLevel: 1 }
     expect(() => completeDecision(f.db, input)).toThrow()
     expect(f.db.prepare('SELECT COUNT(*) n FROM decisions').get()!.n).toBe(0n)
     expect(f.db.prepare('SELECT endActivityId FROM decision_tasks WHERE startActivityId=?').get(f.input.taskStartActivityId)!.endActivityId).toBeNull()

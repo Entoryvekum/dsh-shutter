@@ -9,6 +9,14 @@ import { exactInteger, integer, signedInteger } from './amount.js'
 
 export const PREPARATION_TOKEN_THRESHOLD = 64_000
 
+/** First batch ends at the earliest adopted context whose own estimate reaches the target. */
+export function initialSummaryIndex<T>(
+  contexts: readonly T[],
+  estimate: (context: T) => number,
+): number {
+  return contexts.findIndex((context) => estimate(context) >= PREPARATION_TOKEN_THRESHOLD)
+}
+
 /** Pure validation of an accepted sample; none of its nullable components are invented here. */
 export function validateBlockSample(sample: BlockSample): void {
   activityId(sample.activityId)

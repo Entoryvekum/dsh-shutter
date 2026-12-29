@@ -31,6 +31,11 @@ if (config.mode === 'pipe') {
     const input = JSON.parse(line)
     appendFileSync(config.log, `${line}\n`)
     const current = ++ordinal
+    // Raw protocol failures must reach the caller even for operations without a simulated reply.
+    if (config.mode === 'raw') {
+      process.stdout.write(config.reply)
+      return
+    }
     // A fixed valid digest tests IPC ownership independently of hash correctness.
     const reply = JSON.stringify(input.op === 'blake3'
       ? { hash: 'af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262' }
@@ -54,9 +59,6 @@ if (config.mode === 'pipe') {
       case 'split':
         process.stdout.write(reply.slice(0, 5))
         setTimeout(() => process.stdout.write(reply.slice(5)), 10)
-        break
-      case 'raw':
-        process.stdout.write(config.reply)
         break
       case 'exit':
         process.stderr.write('intentional native failure\n', () => process.exit(2))

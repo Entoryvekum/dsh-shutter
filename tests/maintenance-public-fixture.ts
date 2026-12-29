@@ -14,7 +14,7 @@ import { readShutterReplacement } from '../src/source/replacement-carrier.js'
 import { createStartupTestContext } from './startup-context.js'
 import { maintenanceKind } from './maintenance-context.js'
 import { requestedBlocks } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { RuntimeSqlWorkerFixture } from './runtime-sql-worker-fixture.js'
 
 export const maintenanceInput = (text: string) =>
@@ -29,6 +29,7 @@ export async function maintenancePublicFixture(
     imageOffload?: boolean
     summaryLevel?: RetentionLevel
     fixedCost?: number
+    reducedSummary?: string
     minimalSummary?: string
     seedRepetitions?: number
     root?: string
@@ -77,6 +78,7 @@ export async function maintenancePublicFixture(
         sessionId: options.sessionId ?? 'maintenance-public',
         resume: options.resume ?? false,
         summaryLevel: options.summaryLevel ?? 0,
+        reducedSummary: options.reducedSummary ?? 'Prepared public Runtime summary.',
         minimalSummary: options.minimalSummary ?? 'Public memory.',
         seedRepetitions: options.seedRepetitions ?? 1600,
         config,
@@ -140,10 +142,10 @@ export async function maintenancePublicFixture(
         }
         liveHost.adapter.maintenanceRequests.push(request)
         const records = requestedBlocks(request).flatMap((target) =>
-          auditFixture(
+          summaryRecords(
             target.id,
             target.hash,
-            'Prepared public Runtime summary.',
+            options.reducedSummary === undefined ? 'Prepared public Runtime summary.' : target.id + ' ' + options.reducedSummary,
             options.minimalSummary ?? 'Public memory.',
             options.summaryLevel ?? 0,
             target.source_units,

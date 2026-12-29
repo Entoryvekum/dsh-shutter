@@ -30,7 +30,7 @@ import { waitForExecution } from '../src/runtime/execution.js'
 import { createStartupTestContext } from './startup-context.js'
 import { observeLoaderNativeOwners } from './loader-native-owners.js'
 import type { NativeOwnerConstruction } from './fixtures/loader-native-owners.mjs'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { readPreparationHints } from './preparation-hints.js'
 import { observeRealConstructor, hookInstanceMethod } from './storage/fixtures/real-resource-hooks.mjs'
 import type { NativeInstanceHook } from './storage/fixtures/real-resource-hooks.mjs'
@@ -52,6 +52,9 @@ const nativeObservation = observeLoaderNativeOwners(event => observeNative?.(eve
 afterAll(() => nativeObservation.restore())
 afterEach(() => { vi.restoreAllMocks(); syncBuiltinESMExports() })
 class ForkAdapter extends LlmAdapter {
+  override async resolveModel(provider: string, model: string) {
+    return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+  }
   readonly requests: GenerateOptions[] = []
   constructor(private readonly response?: (request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>) { super() }
   async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -548,9 +551,9 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
     let handle: Awaited<ReturnType<typeof f.ctx.agents.create>> | undefined
     try {
       const collected = await source.collectForkSource(parent.agent.id, C)
-      handle = await originalScope.ctx.agents.create({ sessionId: targetId, agentOptions: route,
-        meta: { parentSession: parent.agent.id, isSeeded: true }, inheritedEventCount: SessionLogOffset(C),
-        seed: buildForkSeed(collected.input.rawPrefix as readonly SessionEvent[], SessionSeq(selected.seq)) })
+      handle = await originalScope.ctx.agents.createFromData(await f.ctx.sessionData.create(targetId,
+        { parentSession: parent.agent.id, isSeeded: true }, { inheritedEventCount: SessionLogOffset(C),
+        seed: buildForkSeed(collected.input.rawPrefix as readonly SessionEvent[], SessionSeq(selected.seq)) }), { agentOptions: route })
       expect(source.readAdmissionStatus(handle.agent.session)).toEqual({ kind: 'ordinary' })
       expect(findStorageOwnerForAgent(handle.agent)).toBeUndefined()
       const paths = sessionPaths(root, targetId), guard = await tryAcquireTargetGuard(paths, false)
@@ -759,13 +762,13 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
     const scope = createScope(caller.ctx, {}), targetId = SessionId('actual-late-handle')
     const controller = new AbortController(), A = new Error('Cancelled after the real SDK final delivery check')
     const ready = Promise.withResolvers<void>(), permit = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>()
-    const registry = scope.ctx.agents, create = registry.create.bind(registry)
+    const registry = scope.ctx.agents, create = registry.createFromData.bind(registry)
     let sdk: Awaited<ReturnType<typeof create>> | undefined, disposal: ReturnType<typeof vi.spyOn> | undefined
     let owner: ReturnType<typeof findStorageOwnerForAgent>, creating: Promise<unknown> | undefined
     const stop = f.ctx.on('agent/disposed', ({ agent }) => { if (agent.id === targetId) disposed.resolve() })
-    const issue = vi.spyOn(registry, 'create').mockImplementation(async options => {
-      const handle = await create(options)
-      if (options.sessionId !== targetId) return handle
+    const issue = vi.spyOn(registry, 'createFromData').mockImplementation(async (data, options) => {
+      const handle = await create(data, options)
+      if (data.header.id !== targetId) return handle
       sdk = handle; owner = findStorageOwnerForAgent(handle.agent)
       disposal = vi.spyOn(handle, 'dispose')
       ready.resolve(); await permit.promise
@@ -798,7 +801,7 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
     const scope = createScope(caller.ctx, {}), targetId = SessionId('actual-undelivered-dispose-failed')
     const A = new Error('Caller effect removal failed after successful target creation')
     const B = new Error('Public handle dispose failed before entering scope disposal')
-    const effect = scope.ctx.effect.bind(scope.ctx), registry = scope.ctx.agents, create = registry.create.bind(registry)
+    const effect = scope.ctx.effect.bind(scope.ctx), registry = scope.ctx.agents, create = registry.createFromData.bind(registry)
     let sdk: Awaited<ReturnType<typeof create>> | undefined, disposal: ReturnType<typeof vi.spyOn> | undefined
     let owner: ReturnType<typeof findStorageOwnerForAgent>, first = true
     const detach = vi.spyOn(scope.ctx, 'effect').mockImplementation((...args) => {
@@ -809,9 +812,9 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
         await Reflect.apply(target, receiver, parameters); throw A
       } })
     })
-    const issue = vi.spyOn(registry, 'create').mockImplementation(async options => {
-      const handle = await create(options)
-      if (options.sessionId === targetId) {
+    const issue = vi.spyOn(registry, 'createFromData').mockImplementation(async (data, options) => {
+      const handle = await create(data, options)
+      if (data.header.id === targetId) {
         sdk = handle; owner = findStorageOwnerForAgent(handle.agent)
         disposal = vi.spyOn(handle, 'dispose').mockRejectedValue(B)
       }
@@ -1112,17 +1115,17 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
         && message.content.some(part => part.type === 'text' && part.text.includes('The following JSON array lists the target blocks')))
       if (instruction === undefined) throw new Error('Actual Summary lost its original block index')
       const hints = readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join(''))
-      const records = hints.flatMap(target => auditFixture(target.id, target.hash, `Actual repaired detail ${target.id}`,
+      const records = hints.flatMap(target => summaryRecords(target.id, target.hash, `Actual repaired detail ${target.id}`,
         `Actual repaired memory ${target.id}`, 0, target.source_units))
       let emitted = records
       if (request.sessionId === parent.agent.id) {
         if (++parentSummaryCalls === 1) {
           firstEntered.resolve(); await firstPermit.promise
-          emitted = records.filter(record => record.type === 'inventory' || record.type === 'reduced')
+          emitted = records.filter(record => record.kind === 'reduced')
         } else if (parentSummaryCalls === 2) {
           repairReference = references.at(-1)
           repairEntered.resolve(); await repairPermit.promise
-          emitted = records.filter(record => record.type !== 'inventory' && record.type !== 'reduced')
+          emitted = records.filter(record => record.kind !== 'reduced')
         } else throw new Error('The controlled partial Summary unexpectedly required a third call')
       }
       return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records: emitted }) } },

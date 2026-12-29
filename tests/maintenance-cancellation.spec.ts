@@ -15,7 +15,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)
 async function decision() { const f = await maintenanceDecisionFixture({ count: 1 }); fixtures.push(f); return f }
 function chunks(f: DecisionFixture): StreamChunk[] {
   const block = f.original.capture.blocks[0]!.block
-  return decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'hidden' }], { inputTokens: 17, outputTokens: 11 })
+  return decisionJsonChunks([{ id: block.blockNumber, hash: block.hash!.slice(0, 8), representation: 'reduced', rating: { retentionLevel: 2 } }], { inputTokens: 17, outputTokens: 11 })
 }
 
 /** Real SDK/Source/Native/SQL operations. Faults at public Native Promise boundaries preserve

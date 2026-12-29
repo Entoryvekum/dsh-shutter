@@ -31,7 +31,7 @@ describe('attachment lifecycle through real DSH and native metering', () => {
     const meter = new ContextMeter(nativeArtifacts.meter, ref => f.ctx.llm.fileRequestText(ref))
     try {
       const original = createUserMessage({ source: { kind: 'user' }, content: [
-        { type: 'text', text: 'RAW ATTACHMENT FACTS '.repeat(1500) }, file, { type: 'text', text: 'inspect the diagram' }, image,
+        { type: 'text', text: 'RAW ATTACHMENT FACTS '.repeat(2100) }, file, { type: 'text', text: 'inspect the diagram' }, image,
       ] })
       const serializedInput = JSON.stringify(original)
       f.agent.followup(original); await f.agent.whenIdle()
@@ -52,7 +52,7 @@ describe('attachment lifecycle through real DSH and native metering', () => {
       const call = details.calls[0]!
       expect(call.local!.inputTokens).toBe(inputTokens)
       expect(call.provider!.quantities).toEqual({ uncachedInput: 7, output: 3, cacheRead: 0, cacheWrite: 0 })
-      expect(inputTokens).toBeGreaterThan(4_000)
+      expect(inputTokens).toBeGreaterThan(6_000)
       expect(inputTokens).not.toBe(call.provider!.quantities!.uncachedInput)
       expect(request.messages.find(message => message.id === original.id)!.content).toEqual([
         original.content[0], { type: 'text', text: f.ctx.llm.fileRequestText(file.attachment) }, original.content[2], image,

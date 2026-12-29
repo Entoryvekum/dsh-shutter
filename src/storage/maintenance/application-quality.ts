@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { readApplicationAfterReference } from './application-sources.js'
-import { readCurrentQualityBaseline } from '../accounting/quality-period.js'
+import {
+  adoptQualityMeasurement,
+  readCurrentQualityBaseline,
+} from '../accounting/quality-period.js'
 import type { ActivityId } from '../primitives.js'
 
 /** Only the new last-receipt completion owner invokes this inside its source transaction.
@@ -23,4 +26,5 @@ export function adoptAfterQualityBaseline(database: DatabaseSync, id: ActivityId
   // The outer writer inserts after+completion and removes the last pending pair before this
   // one reset. Replay checks the actual receipt first and never invokes this mutation again.
   database.exec('DELETE FROM quality_usage_totals')
+  adoptQualityMeasurement(database, id)
 }

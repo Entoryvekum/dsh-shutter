@@ -1,3 +1,5 @@
+import { maintenanceTask } from '../maintenance-context.js'
+import { modelText } from '../maintenance-adversary.js'
 import { expect, it, vi } from 'vitest'
 import { ContextMeter, type MeterContext } from '../../src/measurement/context-meter.js'
 import { nativeArtifacts } from '../fixtures/native-artifacts.mjs'
@@ -141,11 +143,25 @@ async function* scriptedReply(
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-it.each([0x2560, 0xa317])(
-  'replays every sent input, original route and both bills through restart (seed %i)',
-  async (seed) => {
+it.each([
+  [0x2560, 1],
+  [0xa317, 1],
+  [0x2560, 0.5],
+  [0xa317, 1.35],
+])(
+  'replays every sent input, original route and both bills through restart (seed %i, correction %s)',
+  async (seed, correction) => {
     const turns = trajectory(seed)
-    let f = await fixture({ rolloverPrices: prices })
+    const configuredPrices = (factor: number) => ({
+      models: Object.fromEntries(
+        Object.entries(prices.models).map(([model, rule]) => [
+          model,
+          { ...rule, tokenCorrection: factor },
+        ]),
+      ),
+    })
+    const correctedPrices = configuredPrices(correction)
+    let f = await fixture({ rolloverPrices: correctedPrices })
     const meter = new ContextMeter(nativeArtifacts.meter)
     const history: { model: Route; context: MeterContext }[] = []
     let localTotal = 0,
@@ -156,7 +172,11 @@ it.each([0x2560, 0xa317])(
         if (index === 7) {
           const before = await f.overview()
           await f.dispose()
-          f = await fixture({ root: f.root, resume: true, rolloverPrices: prices })
+          f = await fixture({
+            root: f.root,
+            resume: true,
+            rolloverPrices: configuredPrices(correction === 1 ? 1 : correction * 2),
+          })
           expect(await f.overview()).toMatchObject({
             local: before.local,
             provider: before.provider,
@@ -202,8 +222,11 @@ it.each([0x2560, 0xa317])(
         }
         if (index === 3) expect(hits).toBeGreaterThan(initialHits)
         const missPrice = turn.model === 'fixed' ? 1 : 3
+        const factor = index < 7 || correction === 1 ? correction : correction * 2
         const local =
-          hits / 4 + (input - hits) * missPrice + (turn.visible.length + turn.reasoning.length) * 2
+          Math.round(hits * factor) / 4 +
+          (Math.round(input * factor) - Math.round(hits * factor)) * missPrice +
+          Math.round((turn.visible.length + turn.reasoning.length) * factor) * 2
         const provider = 19 * missPrice + 3 / 4 + 22
         const result = await f.ctx.shutter.readCallDetails(f.agent.id, {
           kind: 'call',
@@ -235,28 +258,39 @@ it.each([0x2560, 0xa317])(
   },
 )
 
+async function* timeout(): AsyncGenerator<StreamChunk> {
+  yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'Timed out before first token' } } }
+}
+
 it('charges output for the body only and computes quality costs from the same local readings', async () => {
   const f = await fixture({ rolloverPrices: prices })
   try {
     f.setHook(async () => reply())
     await f.generate('begin the baseline')
+    f.setHook(async () => timeout())
+    await f.generate('timeout after the input was sent')
+    f.setHook(async () => reply())
     await f.generate('repeat the single token output')
-    await f.settleForeground(f.agent)
+    const view = await f.settleForeground(f.agent)
     const db = await maintenanceReadDatabase(f)
     try {
       // "ok" is token 633 in the shipped DeepSeek V4.1 vocabulary.
       const calls = db
         .prepare(
-          "SELECT inputTokens,cacheRead,reasoningTokens,visibleOutputTokens FROM local_measurements WHERE kind='call'",
+          "SELECT inputTokens,cacheRead,reasoningTokens,visibleOutputTokens FROM local_measurements WHERE kind='call' ORDER BY activityId",
         )
         .all()
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(3)
+      expect(calls[1]!.inputTokens).toBeGreaterThan(0n)
       expect.soft(calls.map((c) => [c.reasoningTokens, c.visibleOutputTokens])).toEqual([
         [0n, 1n],
+        [0n, 0n],
         [0n, 1n],
       ])
       const total = calls.reduce((sum, c) => sum + BigInt(String(c.inputTokens)), 0n)
       const hits = calls.reduce((sum, c) => sum + BigInt(String(c.cacheRead)), 0n)
+      expect(view.local.purposes.foreground.amount).toBe(Number(total - hits) + Number(hits) * 0.25 + 4)
+      expect(view.provider.purposes.foreground.status).toBe('unknown')
       const quality = db
         .prepare(
           'SELECT uncachedInput,cacheRead,cacheWrite,output,unresolvedCalls FROM quality_usage_totals',
@@ -279,66 +313,172 @@ it('charges output for the body only and computes quality costs from the same lo
   }
 })
 
-it('rebuilds foreground quality from local readings at the message fork and after reopening', async () => {
-  const f = await fixture({ rolloverPrices: prices })
-  const consumer = f.ctx.plugin({ inject: ['agents', 'sessionPersistence'], apply() {} })
-  await consumer.await()
-  const caller = createScope(consumer.ctx, {})
-  async function totals(host: typeof f, sessionId = host.agent.id) {
-    const db = await maintenanceReadDatabase(host, sessionId)
-    try {
-      return db
-        .prepare(
-          'SELECT uncachedInput, cacheRead, cacheWrite, output, unresolvedCalls FROM quality_usage_totals',
-        )
-        .all()
-    } finally {
-      db.close()
-    }
+it('corrects real summary and decision bills while retaining raw call quantities and provider bills', async () => {
+  const correction = 1.35
+  const correctedPrices = {
+    models: Object.fromEntries(
+      Object.entries(prices.models).map(([model, rule]) => [
+        model,
+        { ...rule, tokenCorrection: correction },
+      ]),
+    ),
   }
-  let reopened: typeof f | undefined
+  const f = await fixture({ rolloverPrices: correctedPrices })
   try {
-    f.setHook(async () => reply())
-    await f.generate('one local token with eleven reported by the provider')
-    await f.settleForeground(f.agent)
-    const expected = await totals(f)
-    expect(expected).toMatchObject([{ output: 1n, unresolvedCalls: 0n }])
-    const cut = f.agent.session
-      .snapshotEvents()
-      .findLast((event) => deriveEventMessage(event) !== null)!
-    const child = await f.ctx.shutter.forkAgent(caller.ctx, f.agent.id, cut.seq, {
-      sessionId: SessionId('local-quality-child'),
+    const stream = vi.spyOn(f.adapter, 'stream'),
+      original = stream.getMockImplementation()!
+    stream.mockImplementation(async function* (request) {
+      for await (const chunk of Reflect.apply(original, f.adapter, [request])) {
+        if (request.purpose === 'compaction' && chunk.type === 'finish')
+          yield {
+            type: 'usage',
+            usage: { inputTokens: 17, cacheReadTokens: 3, cacheWriteTokens: 2, outputTokens: 11 },
+          }
+        yield chunk
+      }
     })
-    expect(await totals(f, child.id)).toEqual(expected)
-    expect(await f.ctx.sessions.flush(f.agent.session)).toBe(true)
-    await caller.dispose()
-    await f.dispose()
-    reopened = await fixture({ root: f.root, resume: true, rolloverPrices: prices })
-    expect(await totals(reopened)).toEqual(expected)
-    expect(reopened.trace).toEqual([])
-  } finally {
-    try {
-      await caller.dispose()
-    } finally {
-      try {
-        await reopened?.dispose()
-      } finally {
-        await f.dispose()
+    await f.seed()
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('complete one real summary and decision')
+    await f.generate('continue after the maintenance calls')
+    await f.settleForeground(f.agent)
+    const summaries = await f.summaries(),
+      decisions = await f.decisions()
+    expect(summaries.length).toBeGreaterThan(0)
+    expect(decisions.length).toBeGreaterThan(0)
+    const totals = { summary: 0, decision: 0 }
+    for (const [purpose, tasks] of [
+      ['summary', summaries],
+      ['decision', decisions],
+    ] as const) {
+      for (const task of tasks) {
+        const details = await f.ctx.shutter.readCallDetails(f.agent.id, {
+          kind: purpose === 'summary' ? 'summary-task' : 'decision-task',
+          taskStartActivityId: task.startActivityId,
+        })
+        expect(details.calls.length).toBeGreaterThan(0)
+        for (const call of details.calls) {
+          expect(call.originalPrice.tokenCorrection).toBe(correction)
+          const raw = call.local!
+          const correctedInput = Math.round(raw.inputTokens * correction)
+          const tier = call.originalPrice.tiers.findLast(
+            (tier) => tier.lowerBoundTokens <= correctedInput,
+          )!
+          const hits = Math.round(raw.cacheRead! * correction)
+          const output = Math.round((raw.reasoningTokens! + raw.visibleOutputTokens!) * correction)
+          const expected =
+            hits * tier.hitPrice +
+            (correctedInput - hits) * tier.missPrice +
+            output * tier.outputPrice
+          expect(call.localBill.amount).toBe(expected)
+          totals[purpose] += expected
+          const provider = call.provider!.quantities!
+          const providerInput = provider.uncachedInput + provider.cacheRead + provider.cacheWrite
+          const providerTier = call.originalPrice.tiers.findLast(
+            (tier) => tier.lowerBoundTokens <= providerInput,
+          )!
+          expect(call.providerBill.amount).toBe(
+            provider.cacheRead * providerTier.hitPrice +
+              (provider.uncachedInput + provider.cacheWrite) * providerTier.missPrice +
+              provider.output * providerTier.outputPrice,
+          )
+        }
       }
     }
+    const overview = await f.overview()
+    expect(overview.local.purposes.summary.amount).toBe(totals.summary)
+    expect(overview.local.purposes.decision.amount).toBe(totals.decision)
+  } finally {
+    await f.dispose()
   }
 })
 
+it.each([1, 1.5])(
+  'rebuilds corrected foreground quality from raw readings at the message fork and after reopening (%s)',
+  async (correction) => {
+    const correctedPrices = {
+      models: Object.fromEntries(
+        Object.entries(prices.models).map(([model, rule]) => [
+          model,
+          { ...rule, tokenCorrection: correction },
+        ]),
+      ),
+    }
+    const f = await fixture({ rolloverPrices: correctedPrices })
+    const consumer = f.ctx.plugin({ inject: ['agents', 'sessionPersistence'], apply() {} })
+    await consumer.await()
+    const caller = createScope(consumer.ctx, {})
+    async function totals(host: typeof f, sessionId = host.agent.id) {
+      const db = await maintenanceReadDatabase(host, sessionId)
+      try {
+        return db
+          .prepare(
+            'SELECT uncachedInput, cacheRead, cacheWrite, output, unresolvedCalls FROM quality_usage_totals',
+          )
+          .all()
+      } finally {
+        db.close()
+      }
+    }
+    let reopened: typeof f | undefined
+    try {
+      f.setHook(async () => reply())
+      await f.generate('one local token with eleven reported by the provider')
+      await f.settleForeground(f.agent)
+      const expected = await totals(f)
+      const db = await maintenanceReadDatabase(f)
+      try {
+        const raw = db
+          .prepare("SELECT inputTokens,cacheRead FROM local_measurements WHERE kind='call'")
+          .get()!
+        const correctedInput = BigInt(Math.round(Number(raw.inputTokens) * correction))
+        const correctedRead = BigInt(Math.round(Number(raw.cacheRead) * correction))
+        expect(expected).toEqual([
+          {
+            uncachedInput: 0n,
+            cacheRead: correctedRead,
+            cacheWrite: correctedInput - correctedRead,
+            output: BigInt(Math.round(correction)),
+            unresolvedCalls: 0n,
+          },
+        ])
+      } finally {
+        db.close()
+      }
+      const cut = f.agent.session
+        .snapshotEvents()
+        .findLast((event) => deriveEventMessage(event) !== null)!
+      const child = await f.ctx.shutter.forkAgent(caller.ctx, f.agent.id, cut.seq, {
+        sessionId: SessionId('local-quality-child'),
+      })
+      expect(await totals(f, child.id)).toEqual(expected)
+      expect(await f.ctx.sessions.flush(f.agent.session)).toBe(true)
+      await caller.dispose()
+      await f.dispose()
+      reopened = await fixture({ root: f.root, resume: true, rolloverPrices: correctedPrices })
+      expect(await totals(reopened)).toEqual(expected)
+      expect(reopened.trace).toEqual([])
+    } finally {
+      try {
+        await caller.dispose()
+      } finally {
+        try {
+          await reopened?.dispose()
+        } finally {
+          await f.dispose()
+        }
+      }
+    }
+  },
+)
+
 it('reuses a declined downgrade for planning without applying it or changing its waiting sample', async () => {
-  // The normal reduced summary fits. The model chooses an oversized minimal summary instead.
+  // Two reduced blocks justify a decision together. Renew one and propose hiding the
+  // other. Its original reduced-to-minimal waiting credit cannot pay for a decision alone.
   const f = await fixture({
-    seedRepetitions: 11000,
-    fixedCost: 1,
-    minimalSummary: '^~`|'.repeat(32000),
-  })
-  const summary = Promise.withResolvers<void>()
-  const stop = f.ctx.on('shutter/maintenance-settled', (op) => {
-    if (op.session === f.agent.session && op.reference.kind === 'summary') summary.resolve()
+    reducedSummary: 'detail '.repeat(5000),
+    minimalSummary: 'memory '.repeat(2000),
+    fixedCost: 12000,
   })
   const plans: number[] = []
   const unwatch = f.sql.watch({
@@ -347,58 +487,55 @@ it('reuses a declined downgrade for planning without applying it or changing its
     },
   })
   try {
-    const stream = vi.spyOn(f.adapter, 'stream'),
-      original = stream.getMockImplementation()!
-    stream.mockImplementation(async function* (request) {
-      for await (const chunk of Reflect.apply(original, f.adapter, [request])) {
-        if (
-          chunk.type === 'block-end' &&
-          chunk.block.type === 'text' &&
-          request.purpose === 'compaction'
-        ) {
-          const response = JSON.parse(chunk.block.text) as { decisions?: Record<string, unknown>[] }
-          if (response.decisions !== undefined) {
-            yield {
-              ...chunk,
-              block: {
-                ...chunk.block,
-                text: JSON.stringify({
-                  decisions: response.decisions.map((choice) => ({
-                    ...choice,
-                    representation: 'minimal',
-                  })),
-                }),
-              },
-            }
-            continue
-          }
-        }
-        yield chunk
-      }
+    await f.seed(2)
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('reduce both blocks')
+    expect((await f.blocks()).slice(0, 2).map((b) => b.representation)).toEqual([
+      'reduced',
+      'reduced',
+    ])
+    await f.generate('age '.repeat(33000))
+    f.setHook(async (request, kind) => {
+      if (kind !== 'decision') return
+      const targets = JSON.parse(
+        maintenanceTask(request)!.instruction.trimEnd().split('\n').at(-1)!,
+      ) as { id: number; hash: string }[]
+      return modelText(
+        JSON.stringify({
+          decisions: targets.map(({ id, hash }) =>
+            id === 1
+              ? { id, hash, representation: 'reduced', rating: { retentionLevel: 4 } }
+              : { id, hash, representation: 'hidden' },
+          ),
+        }),
+      )
     })
-    await f.seed()
-    await summary.promise
-    await f.generate('consider the prepared block')
-    if ((await f.decisions()).length === 0) await f.generate('accrue another foreground settlement')
-    const [first] = await f.decisions()
+    for (let i = 0; i < 5 && (await f.decisions()).length === 1; i++)
+      await f.generate('accrue another foreground settlement')
+    const [, second] = await f.decisions()
     const detail = await f.ctx.shutter.readCallDetails(f.agent.id, {
       kind: 'decision-task',
-      taskStartActivityId: first!.startActivityId,
+      taskStartActivityId: second!.startActivityId,
     })
-    expect(detail.decision?.choices[0]?.targetRepresentation).toBe('minimal')
+    expect(detail.decision?.choices[1]?.targetRepresentation).toBe('hidden')
     expect(detail.decision?.authorizedBlockNumbers).toEqual([])
-    const [prior] = await f.blocks()
-    expect(prior!.candidateMeasurementActivityId).not.toBeNull()
-    expect(plans.at(-1)).toBeLessThan(64000)
+    const prior = (await f.blocks())[1]!
+    expect(prior.candidateMeasurementActivityId).not.toBeNull()
+    const sample = prior.sample!
+    const initialSavings = sample.reducedContextTokens! - sample.minimalContextTokens!
+    expect(initialSavings).toBeGreaterThan(2900)
+    expect(initialSavings).toBeLessThan(3100)
+    // Two settled foreground calls at unit hit price. H still uses the original sample.
+    expect(detail.decision!.amounts.Hkv.amount).toBe(2 * initialSavings)
     plans.length = 0
     await f.generate('evaluate the same candidate again')
-    expect(plans[0]).toBeGreaterThan(120000)
-    const [current] = await f.blocks()
-    expect(current!.candidateMeasurementActivityId).toBe(prior!.candidateMeasurementActivityId)
-    expect(current!.representation).toBe('raw')
-    expect(f.replacements()).toEqual([])
+    const current = (await f.blocks())[1]!
+    const context = (await f.overview()).quality.current!.inputTokens
+    expect(context - plans[0]!).toBeGreaterThan(4900)
+    expect(current.candidateMeasurementActivityId).toBe(prior.candidateMeasurementActivityId)
+    expect(current.representation).toBe('reduced')
+    expect(f.replacements()).toHaveLength(2)
   } finally {
-    stop()
     unwatch()
     await f.dispose()
   }

@@ -82,22 +82,28 @@ export function combineEconomicAmounts(input: EconomicComponents): EconomicCompa
 
 /** The same strict lower threshold applies before and after model selection.
  * Hmax is an observation only. Unknown evidence cannot admit a decision. */
-export function exceedsDecisionThreshold(
-  Hmin: EconomicAmount,
-  K: EconomicAmount,
-  lowerTolerance: number,
-): boolean {
+export function decisionThreshold(Hmin: EconomicAmount, K: EconomicAmount, lowerTolerance: number) {
   validateAmount(Hmin)
   validateSetupCost(K)
   if (finiteAmount(lowerTolerance, 'lower tolerance') < 0 || lowerTolerance >= 1)
     throw new Error('Invalid lower tolerance')
   const benefit = comparisonAmount(Hmin)
   const cost = comparisonAmount(K)
-  return (
-    benefit !== null &&
-    cost !== null &&
-    benefit > finiteAmount((1 - lowerTolerance) * cost, 'lower threshold')
-  )
+  const threshold =
+    cost === null ? null : finiteAmount((1 - lowerTolerance) * cost, 'lower threshold')
+  return {
+    benefit,
+    threshold,
+    exceeded: benefit !== null && threshold !== null && benefit > threshold,
+  }
+}
+
+export function exceedsDecisionThreshold(
+  Hmin: EconomicAmount,
+  K: EconomicAmount,
+  lowerTolerance: number,
+): boolean {
+  return decisionThreshold(Hmin, K, lowerTolerance).exceeded
 }
 
 export interface EconomicAuthorizationInput {

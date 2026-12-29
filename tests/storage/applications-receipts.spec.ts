@@ -26,15 +26,23 @@ afterEach(async()=>{vi.restoreAllMocks();for(const f of fixtures.splice(0)) awai
 type Fixture=Awaited<ReturnType<typeof fixture>>
 const rows=(db:DatabaseSync)=>Object.fromEntries(SESSION_TABLE_NAMES.map(table=>[table,db.prepare('SELECT * FROM '+table).all()]))
 const pending=(f:Fixture,d:AcceptReplacement['decisionActivityId'])=>readPendingApplications(f.db,{decisionActivityId:d}).applications[0]!
-function choices(f:Fixture,representation:'reduced'|'minimal'|'hidden'):DecisionChoice[] {
-  return f.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),
-    targetRepresentation:representation,retentionLevel:representation==='hidden' ? null : 2})) as DecisionChoice[]
-}
-/** Real SQL authorization/adoption and public Session carrier append. Native token values and
- * prior model responses are controlled counterparts. No checkpoint/driver/worker is claimed. */
-function start(f:Fixture,representation:'reduced'|'minimal'|'hidden'='hidden') {
-  const d=f.complete(choices(f,representation)).d,before=adoptBefore(f.db,f.reading(d)).acceptance
+function downgradeReduced(f:Fixture,representation:'minimal'|'hidden') {
+  const {task,history}=f.reducedTask(f.input.targets.slice(0,1))
+  const identity=task.choices[0]!
+  const choice:DecisionChoice=representation==='hidden'
+    ? {...identity,targetRepresentation:representation,retentionLevel:null}
+    : {...identity,targetRepresentation:representation,retentionLevel:3}
+  const d=f.completeTask(task,[choice]).d,reading=f.reading(d)
+  const before=adoptBefore(f.db,{...reading,source:{...reading.source,history}}).acceptance
   return {d,before,source:pending(f,d)}
+}
+function start(f:Fixture,representation:'reduced'|'minimal'|'hidden'='reduced') {
+  const d=f.complete().d,before=adoptBefore(f.db,f.reading(d)).acceptance
+  const source=pending(f,d)
+  if(representation==='reduced') return {d,before,source}
+  const target=source.targets[0]!,e=event(f,source,target)
+  acceptReplacement(f.db,input(source,target,e,after(source,e)))
+  return downgradeReduced(f,representation)
 }
 /** The public Session enforces this actual source interval. The domain test selects its known
  * tag/carrier endpoints, not a production replacement-range validator or Native measurement. */
@@ -68,7 +76,7 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
     const f=await fixture(),s=start(f),first=s.source.targets[1]!,e=event(f,s.source,first),one=acceptReplacement(f.db,input(s.source,first,e))
     expect(one.changed).toBe(true);expect(one.acceptance.afterMeasurementActivityId).toBeNull()
     expect(pending(f,s.d).targets.map(target=>target.choice.blockNumber)).toEqual([1])
-    expect(f.db.prepare('SELECT hiddenBlocks,completedCompressions FROM session_statistics').get()).toEqual({hiddenBlocks:1n,completedCompressions:0n})
+    expect(f.db.prepare('SELECT reducedBlocks,completedCompressions FROM session_statistics').get()).toEqual({reducedBlocks:1n,completedCompressions:0n})
     expect(f.db.prepare('SELECT 1 FROM compression_completions').get()).toBeUndefined()
     const partialState=rows(f.db)
     expect(acceptReplacement(f.db,input(s.source,first,e))).toEqual({...one,changed:false})
@@ -87,16 +95,26 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
       expect(actual.measurement).toMatchObject({kind:'after',basisActivityId:result.acceptance.raw.activityId,dependsOnActivityId:result.acceptance.raw.activityId,baselineMeasurementActivityId:id,inputTokens:80})
       expect(reopened.prepare('SELECT controlOverridesJson FROM local_measurements WHERE activityId=?').get(id)).toEqual({controlOverridesJson:null})
       expect(reopened.prepare('SELECT activityId,decisionActivityId,afterMeasurementActivityId FROM compression_completions').get()).toEqual({activityId:BigInt(result.acceptance.raw.activityId),decisionActivityId:BigInt(s.d),afterMeasurementActivityId:BigInt(id)})
-      expect(reopened.prepare('SELECT hiddenBlocks,completedCompressions FROM session_statistics').get()).toEqual({hiddenBlocks:2n,completedCompressions:1n})
+      expect(reopened.prepare('SELECT reducedBlocks,completedCompressions FROM session_statistics').get()).toEqual({reducedBlocks:2n,completedCompressions:1n})
       expect(reopened.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {reopened.close()}
+  })
+
+  it.each([1,2] as const)('rejects minimal L%i from reduced before accepting L3', async retentionLevel => {
+    const f=await fixture({count:1}),s=start(f),target=s.source.targets[0]!,e=event(f,s.source,target)
+    acceptReplacement(f.db,input(s.source,target,e,after(s.source,e)))
+    const {task}=f.reducedTask(),before=rows(f.db)
+    const choice={...task.choices[0]!,targetRepresentation:'minimal' as const,retentionLevel}
+    expect(()=>task.read([choice])).toThrow('minimal')
+    expect(rows(f.db)).toEqual(before)
+    expect(task.read([{...choice,retentionLevel:3}]).task.targets[0]!.choice.retentionLevel).toBe(3)
   })
 
   it.each(['reduced','minimal','hidden'] as const)('applies %s once with the authorized rating semantics and immutable text',async representation=>{
     const f=await fixture({count:1}),s=start(f,representation),target=s.source.targets[0]!,e=event(f,s.source,target),command=input(s.source,target,e,after(s.source,e)),result=acceptReplacement(f.db,command)
     expect(f.db.prepare('SELECT representation,currentRatingActivityId,expiryActivityId,candidateMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({representation,currentRatingActivityId:representation==='hidden' ? null : BigInt(result.acceptance.raw.activityId),expiryActivityId:null,candidateMeasurementActivityId:null})
     const rating=f.db.prepare('SELECT retentionLevel,foregroundHistoryMeasurementActivityId FROM block_ratings WHERE activityId=?').get(result.acceptance.raw.activityId)
-    expect(rating).toEqual(representation==='hidden' ? undefined : {retentionLevel:2n,foregroundHistoryMeasurementActivityId:BigInt(s.source.rateAtHistoryMeasurementActivityId)})
+    expect(rating).toEqual(representation==='hidden' ? undefined : {retentionLevel:representation==='minimal' ? 3n : 2n,foregroundHistoryMeasurementActivityId:BigInt(s.source.rateAtHistoryMeasurementActivityId)})
     const snapshot=rows(f.db)
     expect(acceptReplacement(f.db,{...command,after:null})).toEqual({...result,changed:false})
     expect(acceptReplacement(f.db,command)).toEqual({...result,changed:false});expect(rows(f.db)).toEqual(snapshot)
@@ -138,14 +156,7 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
       const source=pending(f,s.d),e=event(f,source,target),command=input(source,target,e,source.targets.length===1 ? after(source,e) : null)
       acceptReplacement(f.db,command);commands.push(command)
     }
-    f.user('later original advances the selected L2 rating to expiry')
-    const fixed=captureContext(f.db,{rawEnd:rawCut(f.session.seq),blockNumbers:[]}),old=f.db.prepare('SELECT currentRatingActivityId FROM blocks WHERE number=1').get()!.currentRatingActivityId
-    const measured=acceptPrecheck(f.db,{context:{dependsOnActivityId:fixed.dependsOnActivityId!,basisActivityId:fixed.basisActivityId,inputTokens:300,controlOverrides:null},
-      history:{dependsOnActivityId:fixed.dependsOnActivityId!,reading:{tokens:60000,anchorStartSeq:rawSeq(0),conversionBoundarySeq:rawCut(f.session.seq),anchorOffset:0}},
-      blocks:[{blockNumber:blockNumber(1),sourceRepresentation:'reduced',ratingActivityId:activityId(Number(old)),rawContextTokens:350,reducedContextTokens:300,minimalContextTokens:100,hiddenContextTokens:50,prefixContextTokens:10}]}).acceptance
-    const later=f.completeTask(f.task(measured.contextMeasurementActivityId,measured.samples.map(sample=>({blockNumber:sample.blockNumber,measurementActivityId:sample.activityId})),undefined,true)).d
-    const reading=f.reading(later)
-    adoptBefore(f.db,{...reading,source:{...reading.source,history:{measurementActivityId:measured.foregroundHistoryMeasurementActivityId}}})
+    const later=downgradeReduced(f,'hidden').d
     const source=pending(f,later),target=source.targets[0]!,e=event(f,source,target)
     acceptReplacement(f.db,input(source,target,e,after(source,e)))
     expect(f.db.prepare('SELECT representation FROM blocks WHERE number=1').get()!.representation).toBe('hidden')
@@ -215,7 +226,7 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
   })
 
   it('uses the actual surface source after a normal SDK rewrite without changing original membership',async()=>{
-    const f=await fixture({count:1}),s=start(f,'minimal'),target=s.source.targets[0]!,old=target.original[1]!.seq
+    const f=await fixture({count:1}),s=start(f),target=s.source.targets[0]!,old=target.original[1]!.seq
     const rewrite=f.session.append('user/message',createUserMessage({source:JSON.parse('{"kind":"runtime-context"}'),content:[{type:'text',text:'SDK updated body'}]}),
       {surfaceOp:{op:'replace',startSeq:SessionSeq(old),endSeq:SessionSeq(old)},sourceEventSeqs:[SessionSeq(old)]})
     f.ordinary(rewrite)
@@ -294,12 +305,12 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
     f.foreground({...f.price,fixedCost:100000})
     const done=f.completeTask(f.task()),d=done.d
     expect(done.result.acceptance.authorizedBlockNumbers).toEqual([])
-    expect(f.db.prepare('SELECT targetRepresentation FROM decision_choices WHERE decisionActivityId=?').get(d)!.targetRepresentation).toBe('hidden')
+    expect(f.db.prepare('SELECT targetRepresentation FROM decision_choices WHERE decisionActivityId=?').get(d)!.targetRepresentation).toBe('reduced')
     const hash=String(f.db.prepare('SELECT hash FROM blocks WHERE number=1').get()!.hash),key=String(f.db.prepare('SELECT decisionKey FROM decisions WHERE activityId=?').get(d)!.decisionKey)
-    const message=buildReplacementCarrier({decisionKey:key,ownerSessionId:f.paths.sessionId,choice:{blockNumber:1,hash,targetRepresentation:'hidden'},text:null})
-    if(message.role!=='system') throw new Error('Fixture hidden carrier')
+    const message=buildReplacementCarrier({decisionKey:key,ownerSessionId:f.paths.sessionId,choice:{blockNumber:1,hash,targetRepresentation:'reduced'},text:'reduced'})
+    if(message.role!=='user') throw new Error('Fixture reduced carrier')
     const seqs=f.db.prepare('SELECT seq FROM block_sources WHERE blockNumber=1 ORDER BY seq').all().map(row=>SessionSeq(Number(row.seq)))
-    const e=f.session.append('system/message',{turn:1,step:1,message},{surfaceOp:{op:'replace',startSeq:seqs[0]!,endSeq:seqs.at(-1)!},sourceEventSeqs:seqs}),before=rows(f.db)
+    const e=f.session.append('user/message',message,{surfaceOp:{op:'replace',startSeq:seqs[0]!,endSeq:seqs.at(-1)!},sourceEventSeqs:seqs}),before=rows(f.db)
     expect(()=>acceptReplacement(f.db,{decisionActivityId:d,blockNumber:blockNumber(1),event:e,after:null})).toThrow('permanent authorized target')
     expect(rows(f.db)).toEqual(before)
   })
@@ -348,15 +359,15 @@ describe('actual replacement receipts and final after domain acceptance',()=>{
 
   it('rejects unmatched authorization/key/body/owner and refuses corrupt promised raw or summary parents',async()=>{
     for(const failure of ['unauthorized','key','body','owner','parent','raw','summary'] as const) {
-      const f=await fixture({count:1}),s=start(f,'minimal'),target=s.source.targets[0]!,e=event(f,s.source,target),command=input(s.source,target,e,after(s.source,e))
+      const f=await fixture({count:1}),s=start(f),target=s.source.targets[0]!,e=event(f,s.source,target),command=input(s.source,target,e,after(s.source,e))
       let changed:any=structuredClone(command)
       if(failure==='unauthorized') changed={...changed,decisionActivityId:activityId(s.d+999)}
       else if(failure==='key') changed.event.data.source.decisionKey='foreign decision key'
-      else if(failure==='body') changed.event.data.content[0].text=changed.event.data.content[0].text.replace('\nminimal\n','\nnot-the-accepted-body\n')
+      else if(failure==='body') changed.event.data.content[0].text=changed.event.data.content[0].text.replace('\nreduced\n','\nnot-the-accepted-body\n')
       else if(failure==='owner') changed.event.data.source.ownerSessionId='foreign-owner'
       else if(failure==='parent') {f.db.exec('PRAGMA foreign_keys=OFF');f.db.prepare('DELETE FROM activities WHERE activityId=?').run(target.original[1]!.activityId)}
       else if(failure==='raw') {f.db.exec('PRAGMA foreign_keys=OFF');f.db.prepare('DELETE FROM raw_events WHERE seq=?').run(target.original[1]!.seq)}
-      else {f.db.exec('PRAGMA foreign_keys=OFF');f.db.prepare('DELETE FROM request_payloads WHERE payloadId=?').run(target.summary.minimalPayloadId)}
+      else {f.db.exec('PRAGMA foreign_keys=OFF');f.db.prepare('DELETE FROM request_payloads WHERE payloadId=?').run(target.summary.reducedPayloadId)}
       const before=rows(f.db)
       expect(()=>acceptReplacement(f.db,changed)).toThrow(failure==='body' ? 'immutable summary' : undefined)
       if(failure==='parent'||failure==='raw'||failure==='summary') {

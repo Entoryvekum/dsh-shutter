@@ -62,15 +62,21 @@ export const EconomicAmountSchema = z
     validateAmount(value)
     return value
   })
-const quality = z.strictObject({
-  activityId: A,
-  kind: z.enum(['context', 'after']),
-  basisActivityId: basis,
-  dependsOnActivityId: A,
-  inputTokens: unsigned,
-  foregroundHistoryMeasurementActivityId: A,
-  baselineMeasurementActivityId: A,
-})
+const quality = z
+  .strictObject({
+    tokenCorrection: z.number().finite().positive().optional(),
+    activityId: A,
+    kind: z.enum(['context', 'after']),
+    basisActivityId: basis,
+    dependsOnActivityId: A,
+    inputTokens: unsigned,
+    foregroundHistoryMeasurementActivityId: A,
+    baselineMeasurementActivityId: A,
+  })
+  .transform(({ tokenCorrection, ...measurement }) => ({
+    ...measurement,
+    ...(tokenCorrection === undefined ? {} : { tokenCorrection }),
+  }))
 const history = z.strictObject({
   activityId: A,
   dependsOnActivityId: A,
@@ -95,20 +101,26 @@ const sample = z.strictObject({
   hiddenContextTokens: unsigned,
   prefixContextTokens: unsigned,
 })
-const price = z.strictObject({
-  activityId: A,
-  routeId: route,
-  fixedCost: finite.nonnegative(),
-  tiers: z.array(
-    z.strictObject({
-      tierOrdinal: unsigned,
-      lowerBoundTokens: unsigned,
-      hitPrice: finite.nonnegative(),
-      missPrice: finite.nonnegative(),
-      outputPrice: finite.nonnegative(),
-    }),
-  ),
-})
+const price = z
+  .strictObject({
+    activityId: A,
+    routeId: route,
+    tokenCorrection: z.number().finite().positive().optional(),
+    fixedCost: finite.nonnegative(),
+    tiers: z.array(
+      z.strictObject({
+        tierOrdinal: unsigned,
+        lowerBoundTokens: unsigned,
+        hitPrice: finite.nonnegative(),
+        missPrice: finite.nonnegative(),
+        outputPrice: finite.nonnegative(),
+      }),
+    ),
+  })
+  .transform(({ tokenCorrection, ...rule }) => ({
+    ...rule,
+    ...(tokenCorrection === undefined ? {} : { tokenCorrection }),
+  }))
 const totals = z.strictObject({
   foreground: EconomicAmountSchema,
   summary: EconomicAmountSchema,
@@ -242,12 +254,18 @@ export const BlockPageInputSchema = z.strictObject({
   afterNumber: number.nullable(),
   limit: unsigned.min(1).max(1000),
 })
-export const BlockPageSchema: z.ZodType<BlockPage> = z.strictObject({
-  basisActivityId: basis,
-  foregroundHistory: history.nullable(),
-  blocks: z.array(block),
-  nextAfterNumber: number.nullable(),
-})
+export const BlockPageSchema: z.ZodType<BlockPage> = z
+  .strictObject({
+    tokenCorrection: z.number().finite().positive().optional(),
+    basisActivityId: basis,
+    foregroundHistory: history.nullable(),
+    blocks: z.array(block),
+    nextAfterNumber: number.nullable(),
+  })
+  .transform(({ tokenCorrection, ...page }) => ({
+    ...page,
+    ...(tokenCorrection === undefined ? {} : { tokenCorrection }),
+  }))
 export const LoadedTaskSelectionSchema = z.strictObject({
   rawRange: RawRangeSchema,
   afterStartActivityId: A.nullable(),

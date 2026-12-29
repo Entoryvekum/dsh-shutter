@@ -6,6 +6,7 @@ import { canonicalJson } from '../core/canonical-json.js'
 import { acceptHistory, validateHistory } from '../maintenance/seal.js'
 import {
   initializeQualityBaseline,
+  adoptQualityMeasurement,
   readCurrentQualityBaseline,
   readInputQualityBaseline,
 } from './quality-period.js'
@@ -197,6 +198,7 @@ function acceptContextReading(
       adopted ? (baseline ?? id) : null,
     )
   if (initial) initializeQualityBaseline(database, id)
+  if (adopted) adoptQualityMeasurement(database, id)
   return id
 }
 

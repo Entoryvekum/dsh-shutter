@@ -81,6 +81,7 @@ const boundary = z.strictObject({
 const price = z.strictObject({
   activityId: id,
   routeId: id,
+  tokenCorrection: z.number().finite().positive().optional(),
   fixedCost: z.number().finite().nonnegative(),
   tiers: z
     .array(

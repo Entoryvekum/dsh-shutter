@@ -63,7 +63,7 @@ async function renderNativeNewSession(toggle: React.ReactNode, sessionId?: strin
     sessionId, hero, phase: hero ? 'hero' : 'active',
     useSession: () => sessionId === undefined ? undefined : {},
     useSessionStatus: () => undefined, useSessions: () => undefined, useInput: () => undefined,
-    useComposerBlock: () => undefined,
+    useComposerBlock: () => undefined, useWorkspaceMark: () => false,
     useWorkspaces: () => ({ phase: 'ready', items: sessionId === undefined ? []
       : [{ workspaceId: 'workspace', title: 'workspace', sessionIds: [sessionId] }] }),
     useFactorySlot: () => () => null, // Session views and resize controls are outside this layout assertion.

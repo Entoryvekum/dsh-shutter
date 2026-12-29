@@ -21,7 +21,7 @@ async function fixture(options:Parameters<typeof decisionTaskFixture>[0]={}) {
     const start=call(),end=finishMaintenanceCall(f.db,{startActivityId:start.startActivityId,endKind,pullObserved:true,response:{streamOutcome:{...(reason===null ? {} : {finish:reason==='error'||reason==='aborted' ? {kind:reason,failure:{code:'PROVIDER',message:'actual terminal failure'}} : {kind:reason}}),...(error===null ? {} : {error:error as never})},assembledResponse:[{type:'text',text:'large cold response '.repeat(5000)}],replayMessage:null,retainedToolCalls:null}}).acceptance
     return {start,end}
   }
-  const choices:DecisionChoice[]=f.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:target.blockNumber===1 ? 'hidden' : 'raw',retentionLevel:target.blockNumber===1 ? null : 2} as DecisionChoice))
+  const choices:DecisionChoice[]=f.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:target.blockNumber===1 ? 'reduced' : 'raw',retentionLevel:2} as DecisionChoice))
   const completed=finish(),input:ReadDecisionTaskSource={taskStartActivityId:task.taskStartActivityId,callEndActivityId:completed.end.endActivityId,choices}
   const read=(changed:Partial<ReadDecisionTaskSource>={})=>transaction(f.db,false,()=>readDecisionTaskSource(f.db,{...input,...changed}))
   return {...f,taskInput:f.input,task,call,finish,completed,choices,input,read}
@@ -67,7 +67,7 @@ describe('unfinished decision actual immutable sources for final economic captur
 
   it('rejects malformed/partial/conflicting final choices and another real task response without changing facts',async()=>{
     const f=await fixture(),before=f.db.prepare('SELECT COUNT(*) n FROM activities').get()
-    for(const choices of [[],[f.choices[0]!,f.choices[0]!],[{...f.choices[0]!,retentionLevel:0}],[{...f.choices[0]!,retentionLevel:1}],[{...f.choices[1]!,retentionLevel:null}],[{...f.choices[0]!,hash:'short'}]]) {
+    for(const choices of [[],[f.choices[0]!,f.choices[0]!],[{...f.choices[0]!,retentionLevel:0}],[{...f.choices[0]!,targetRepresentation:'hidden',retentionLevel:1}],[{...f.choices[1]!,retentionLevel:null}],[{...f.choices[0]!,hash:'short'}]]) {
       expect(()=>prepareDecisionTaskSource({...f.input,choices} as never)).toThrow()
     }
     expect(()=>f.read({choices:[f.choices[0]!]})).toThrow('cover every fixed target')
@@ -77,6 +77,13 @@ describe('unfinished decision actual immutable sources for final economic captur
     expect(()=>f.read({callEndActivityId:end.endActivityId})).toThrow('another task')
     expect(f.db.prepare('SELECT COUNT(*) n FROM decisions').get()!.n).toBe(0n)
     expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()!.n).toBeGreaterThan(before!.n as bigint)
+  })
+
+  it('refuses an under-rated reduced choice before evaluation and accepts the correction',async()=>{
+    const f=await fixture(), before=f.db.prepare('SELECT COUNT(*) n FROM activities').get()
+    expect(()=>f.read({choices:[{...f.choices[0]!,targetRepresentation:'reduced',retentionLevel:1},f.choices[1]!]})).toThrow('reduced')
+    expect(f.read().targets[0]!.choice.retentionLevel).toBe(2)
+    expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()).toEqual(before)
   })
 
   it.each([

@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, symlink, writeFile, rm } from 'node:fs/promises'
+import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { readFile, mkdir, mkdtemp, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +10,7 @@ import { createInterface } from 'node:readline'
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const cli = join(repo, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
 
-export async function webHome({ priced = true, contextWindow = 1_048_576 } = {}) {
+export async function webHome({ fixedCost = 0, tokenCorrection = 1, priced = true, contextWindow = 1_048_576, pressureTokens } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'shutter-web-'))
   const profile = join(root, 'profiles/web')
   const workspace = join(root, 'project')
@@ -31,7 +32,8 @@ export async function webHome({ priced = true, contextWindow = 1_048_576 } = {})
         rolloverPrices: {
           models: {
             [priced ? 'fixed' : 'another-model']: {
-              fixedCost: 0,
+              fixedCost,
+              tokenCorrection,
               tiers: [
                 { tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 1, missPrice: 1, outputPrice: 2 },
               ],
@@ -58,7 +60,17 @@ export async function webHome({ priced = true, contextWindow = 1_048_576 } = {})
         },
       }),
     )
-    await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify(patch))
+    if (pressureTokens) {
+      // The Web profile replaces a whole preset config. Keep the official
+      // standard topology, including expression nodes and the isolated group.
+      const preset = join(repo, 'node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml')
+      const [{ insert: [{ id, config }] }] = parseEntryYaml(await readFile(preset, 'utf8'))
+      const group = config.plugins.find((entry) => entry.id === 'compaction')
+      const engine = group.config.find((entry) => entry.id === 'compaction-basic')
+      engine.config = { headroomTokens: contextWindow - pressureTokens, quoteTokens: 4000, maxTokens: 4096 }
+      patch.push({ id, config })
+    }
+    await writeFile(join(profile, 'cordis.patch.yml'), stringifyEntryYaml(patch))
     return { root, workspace, directory, dispose: () => rm(root, { recursive: true, force: true }) }
   } catch (e) {
     await rm(root, { recursive: true, force: true })

@@ -55,8 +55,8 @@ describe('automatic preparation by new unprepared volume rather than total activ
       // Hold the second response until we have observed the two distinct populations.
       // A new user message here would move protection and hide an admission error.
       let retried = false
-      const remove = f.ctx.on('agent/request-error', async (_event, next) => {
-        if (retried) return next()
+      const remove = f.ctx.on('agent/request-finish', async ({ reason }, next) => {
+        if (reason.kind !== 'error' || retried) return next()
         retried = true
         return { kind: 'retry' }
       })

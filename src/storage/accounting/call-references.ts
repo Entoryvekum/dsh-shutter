@@ -654,6 +654,7 @@ function readHotReference(
   if (
     price !== null &&
     price.fixedCost === input.price.fixedCost &&
+    (price.tokenCorrection ?? 1) === (input.price.tokenCorrection ?? 1) &&
     canonicalJson(price.tiers) === canonicalJson(input.price.tiers)
   ) {
     const prior = database

@@ -15,7 +15,7 @@ import { installForegroundSettlement } from '../accounting/settlement-source.js'
 import { readCallInputSources } from '../accounting/call-references.js'
 import { projectCallEntry } from '../accounting/call-entries.js'
 import { readCallAccountingSource } from '../accounting/call-accounting-source.js'
-import { initializeQualityBaseline } from '../accounting/quality-period.js'
+import { adoptQualityMeasurement, initializeQualityBaseline } from '../accounting/quality-period.js'
 import { projectSummaryCompletion } from '../maintenance/summary.js'
 import { projectDecisionCurrent } from '../maintenance/decisions.js'
 import {
@@ -236,10 +236,11 @@ function installProviderMeasurement(
 function installPriceAdoption(context: TargetInstallation, fact: Fact<'price-adoption'>): void {
   const { db } = context
   const id = fact.activityId
-  db.prepare('INSERT INTO price_adoptions VALUES (?,?,?)').run(
+  db.prepare('INSERT INTO price_adoptions VALUES (?,?,?,?)').run(
     id,
     fact.rule.routeId,
     fact.rule.fixedCost,
+    fact.rule.tokenCorrection ?? null,
   )
   for (const tier of fact.rule.tiers)
     db.prepare('INSERT INTO price_tiers VALUES (?,?,?,?,?,?)').run(
@@ -509,6 +510,8 @@ function installLocalMeasurement(
     )
     projectCompressionCompletion(db, id)
   }
+  if (m.kind === 'context' && m.baselineMeasurementActivityId !== null)
+    adoptQualityMeasurement(db, id)
 }
 
 function installBlockMeasurement(

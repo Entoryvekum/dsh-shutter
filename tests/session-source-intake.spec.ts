@@ -49,8 +49,8 @@ function pending(promise: Promise<unknown>) {
  * Unclaimed SDK requests have no Shutter begin; no probe finish is used to fill a linked raw gap. */
 async function fixture(inherited?: { readonly seed: readonly SessionEvent[]; readonly inheritedEventCount: SessionLogOffset }) {
   const host = await createStartupTestContext(false)
-  const handle = await host.ctx.agents.create({ sessionId: SessionId('source-intake'), agentOptions: { provider: 'startup-test', model: 'fixed' },
-    ...(inherited === undefined ? {} : { ...inherited, meta: { isSeeded: true } }) })
+  const handle = await host.ctx.agents.createFromData(await host.ctx.sessionData.create(SessionId('source-intake'),
+    inherited === undefined ? {} : { isSeeded: true }, inherited), { agentOptions: { provider: 'startup-test', model: 'fixed' } })
   handle.agent.model.select({ provider: 'startup-test', model: 'fixed' })
   expect(await host.ctx.sessions.flush(handle.agent.session)).toBe(true)
   const reader = await host.ctx.sessionPersistence.open(handle.agent.id, 'read')

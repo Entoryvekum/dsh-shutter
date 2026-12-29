@@ -97,6 +97,8 @@ export interface BlockPageInput {
 }
 
 export interface BlockPage {
+  /** Local age estimate at this same page boundary. Raw positions remain unscaled. */
+  readonly tokenCorrection?: number
   readonly basisActivityId: ActivityBasis
   readonly foregroundHistory: HistoryAnchorReference | null
   readonly blocks: readonly CurrentBlock[]

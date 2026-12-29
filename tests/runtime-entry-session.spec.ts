@@ -21,7 +21,7 @@ import { findStorageOwnerForAgent } from '../src/storage/core/owner.js'
 import { tryAcquireTargetGuard } from '../src/storage/core/target-guard.js'
 import { applicationDriverFixture } from './application-driver-fixture.js'
 import { shutterSystemPrompt } from '../src/authored-prompts.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { readPreparationHints } from './preparation-hints.js'
 import { waitForExecution } from '../src/runtime/execution.js'
 import { RuntimeSqlWorkerFixture } from './runtime-sql-worker-fixture.js'
@@ -39,6 +39,9 @@ const route = { provider: 'runtime-m1', model: 'fixed' }
 /** A real public LLM adapter, not a call/start or reader stand-in. Its first actual next
  * observes SQLite to prove start/cache durability before producing any provider response. */
 class EntryAdapter extends LlmAdapter {
+  override async resolveModel(provider: string, model: string) {
+    return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+  }
   readonly requests: GenerateOptions[] = []
   constructor(readonly inspectStart: (request: GenerateOptions) => Promise<void>, private readonly beforeResponse?: () => Promise<void>,
     private readonly response?: (request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>) { super() }
@@ -229,7 +232,7 @@ describe('actual Runtime M1 public entry', () => {
     } finally { await handle.dispose(); await f.dispose() }
   })
 
-  it('seals the genuine >4000 original block, checkpoints its successor and reopens the same actual products with one Shutter public read', async () => {
+  it('seals the genuine >6000 original block, checkpoints its successor and reopens the same actual products with one Shutter public read', async () => {
     const { f, config, directory, notices } = await entryFixture('close-reopen')
     const sessionId = SessionId('actual-m1-close-reopen')
     let handle = await f.ctx.agents.create({ sessionId, agentOptions: route })
@@ -470,7 +473,7 @@ describe('actual Runtime M1 public entry', () => {
     // Only the model summary/decision observations are scripted domain counterparts. Public
     // DSH/raw/Native/authorization facts, close/resume, Driver/checkpoint/receipt and publication
     // are actual. This does not claim M2 generation/choice collection is already wired.
-    const f = await applicationDriverFixture(['minimal', 'hidden'], `actual-m1-pending-${partial}`)
+    const f = await applicationDriverFixture(['reduced', 'reduced'], `actual-m1-pending-${partial}`)
     let resumed: Awaited<ReturnType<typeof f.ctx.agents.resume>> | undefined
     let oldBefore: number | null = null
     try {
@@ -502,7 +505,7 @@ describe('actual Runtime M1 public entry', () => {
       expect(open.mock.calls.filter(([,access])=>access==='read')).toEqual([[resumed.agent.id,'read']])
       expect(notices.filter(change=>change.kind==='published')).toHaveLength(1)
       const idleBlocks=await f.ctx.shutter.readBlocks(resumed.agent.id,{afterNumber:null,limit:10})
-      expect(idleBlocks.blocks[0]!.representation).toBe(partial ? 'minimal' : 'raw')
+      expect(idleBlocks.blocks[0]!.representation).toBe(partial ? 'reduced' : 'raw')
       expect(idleBlocks.blocks[1]!.representation).toBe('raw')
       const idle=new DatabaseSync(f.paths.databasePath,{readOnly:true})
       try {
@@ -515,8 +518,8 @@ describe('actual Runtime M1 public entry', () => {
         if(request.sessionId!==resumed!.agent.id || request.purpose!==undefined)return next()
         return (async function*(){
           const blocks=await f.ctx.shutter.readBlocks(resumed!.agent.id,{afterNumber:null,limit:10})
-          expect(blocks.blocks[0]!.representation).toBe('minimal')
-          expect(blocks.blocks[1]!.representation).toBe('hidden')
+          expect(blocks.blocks[0]!.representation).toBe('reduced')
+          expect(blocks.blocks[1]!.representation).toBe('reduced')
           sent=true
           yield*next()
         })()
@@ -525,8 +528,8 @@ describe('actual Runtime M1 public entry', () => {
       finally {check()}
       expect(sent).toBe(true)
       const blocks = await f.ctx.shutter.readBlocks(resumed.agent.id,{afterNumber:null,limit:10})
-      expect(blocks.blocks[0]!.representation).toBe('minimal'); expect(blocks.blocks[1]!.representation).toBe('hidden')
-      expect(blocks.blocks[1]!.rating).toBeNull()
+      expect(blocks.blocks[0]!.representation).toBe('reduced'); expect(blocks.blocks[1]!.representation).toBe('reduced')
+      expect(blocks.blocks[1]!.rating).toMatchObject({retentionLevel:2})
       const after = new DatabaseSync(f.paths.databasePath,{readOnly:true})
       try {
         const decision = after.prepare('SELECT beforeMeasurementActivityId,beforeAdoptionActivityId FROM decisions WHERE activityId=?').get(f.d)!
@@ -629,7 +632,7 @@ describe('actual Runtime M1 public entry', () => {
     const {f,config,directory,adapter}=await entryFixture('ordinary-actual-controls')
     const sessionId=SessionId('actual-m1-ordinary-controls'),effort=ReasoningEffortId('high')
     const metadata=vi.spyOn(adapter,'resolveModel').mockImplementation(async(provider,model)=>({provider,id:model,name:model,
-      defaultMaxTokens:8192,reasoning:{efforts:[{id:effort,name:'high'}],defaultEffort:effort}}))
+      context:{contextWindow:1_000_000},defaultMaxTokens:8192,reasoning:{efforts:[{id:effort,name:'high'}],defaultEffort:effort}}))
     const handle=await f.ctx.agents.create({sessionId,agentOptions:route})
     const meter=new ContextMeter(nativeArtifacts.meter)
     try{
@@ -799,7 +802,7 @@ describe('actual Runtime M1 public entry', () => {
     }
   }, 40_000)
 
-  it.each([4_000, 4_001])('checks the %s-token original at the next standard SDK same-step retry without an empty retry block', async originalTokens => {
+  it.each([6_000, 6_001])('checks the %s-token original at the next standard SDK same-step retry without an empty retry block', async originalTokens => {
     let attempts = 0
     const { f, directory, notices, adapter } = await entryFixture('standard-same-step-retry', undefined, async request => {
       if (request.purpose === 'compaction') throw new Error('A short standard-retry fixture must not need background preparation')
@@ -811,8 +814,8 @@ describe('actual Runtime M1 public entry', () => {
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-standard-same-step-retry'), agentOptions: route })
     const meter = new ContextMeter(nativeArtifacts.meter)
     const retries: { turn: number; step: number }[] = [], steps: { turn: number; step: number }[] = []
-    const stopRetry = f.ctx.on('agent/request-error', async ({ agent, turn, step }, next) => {
-      if (agent !== handle.agent) return next()
+    const stopRetry = f.ctx.on('agent/request-finish', async ({ agent, turn, step, reason }, next) => {
+      if (reason.kind !== 'error' || agent !== handle.agent) return next()
       retries.push({ turn, step }); return { kind: 'retry' }
     })
     const stopStep = f.ctx.on('agent/pre-step', ({ agent, turn, step }, next) => {
@@ -850,9 +853,9 @@ describe('actual Runtime M1 public entry', () => {
       const ends = f.events.filter(event => event.type === 'user/message' && readBlockTag(event.data)?.kind === 'shutter-block-end')
       const failed = f.events.filter(event => event.type === 'assistant/attempt')
       expect(failed).toHaveLength(2)
-      expect(overview.statistics.sealedBlocks).toBe(originalTokens > 4_000 ? 1 : 0)
-      expect(blocks.blocks).toHaveLength(originalTokens > 4_000 ? 2 : 1)
-      if (originalTokens === 4_000) {
+      expect(overview.statistics.sealedBlocks).toBe(originalTokens > 6_000 ? 1 : 0)
+      expect(blocks.blocks).toHaveLength(originalTokens > 6_000 ? 2 : 1)
+      if (originalTokens === 6_000) {
         expect(ends).toEqual([]); expect(blocks.blocks[0]!.endTagSeq).toBeNull()
       } else {
         const first = blocks.blocks[0]!, next = blocks.blocks[1]!
@@ -1005,7 +1008,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const preparation = texts.findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (preparation !== undefined) {
         preparations++
-        const records = readPreparationHints(preparation).flatMap(target => auditFixture(target.id, target.hash, 'The actual original evidence remains retrievable.', 'Original evidence.', 0, target.source_units))
+        const records = readPreparationHints(preparation).flatMap(target => summaryRecords(target.id, target.hash, 'The actual original evidence remains retrievable.', 'Original evidence.', 0, target.source_units))
         return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
           { type: 'usage', usage: { inputTokens: 17, outputTokens: 11, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
@@ -1015,7 +1018,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const targets: { id: number; hash: string; representation: 'raw' | 'reduced' | 'minimal' }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
       return decisionJsonChunks(targets.map(target => ({ id: target.id, hash: target.hash,
         representation: target.representation === 'raw' ? 'reduced' as const : target.representation === 'reduced' ? 'minimal' as const : 'hidden' as const,
-        ...(target.representation === 'minimal' ? {} : { rating: { retentionLevel: 1 as const } }) })),
+        ...(target.representation === 'minimal' ? {} : { rating: { retentionLevel: target.representation === 'raw' ? 2 as const : 3 as const } }) })),
       { inputTokens: 19, outputTokens: 13 })
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-automatic-decision'), agentOptions: route })
@@ -1033,7 +1036,7 @@ describe('actual Runtime M2 preparation entry', () => {
       }
       const overview = await f.settleForeground(handle.agent), blocks = await f.ctx.shutter.readBlocks(handle.agent.id, { afterNumber: null, limit: 10 })
       expect(preparations).toBe(1); expect(decisions).toBe(1)
-      expect(blocks.blocks[0]!.representation).toBe('reduced'); expect(blocks.blocks[0]!.rating!.retentionLevel).toBe(1)
+      expect(blocks.blocks[0]!.representation).toBe('reduced'); expect(blocks.blocks[0]!.rating!.retentionLevel).toBe(2)
       expect(overview.statistics.completedCompressions).toBe(1)
       expect(overview.counts).toContainEqual(expect.objectContaining({ purpose: 'decision', calls: 1, openCalls: 0, localIncompleteCalls: 0, providerIncompleteCalls: 0 }))
       const root = await readStorageRoot(config.storageRoot)
@@ -1063,7 +1066,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const texts = request.messages.filter(message => message.role === 'user').flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
       const preparation = texts.findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (preparation !== undefined) {
-        const records = readPreparationHints(preparation).flatMap(target => auditFixture(target.id, target.hash, 'Actual preserved evidence.', 'Evidence.', 0, target.source_units))
+        const records = readPreparationHints(preparation).flatMap(target => summaryRecords(target.id, target.hash, 'Actual preserved evidence.', 'Evidence.', 0, target.source_units))
         return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
       const instruction = texts.findLast(text => text.includes('Targets (locate each block by its number and hash):\n'))
@@ -1071,7 +1074,7 @@ describe('actual Runtime M2 preparation entry', () => {
       if (++decisions <= failures) throw new LlmError('Actual foreground decision AUTH', 'AUTH')
       retryEntered.resolve(); await retryPermit.promise
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 1 as const } })),
+      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-foreground-retry'), agentOptions: route })
@@ -1169,13 +1172,13 @@ describe('actual Runtime M2 preparation entry', () => {
       const texts = request.messages.filter(message => message.role === 'user').flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
       const preparation = texts.findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (preparation !== undefined) {
-        const records = readPreparationHints(preparation).flatMap(target => auditFixture(target.id, target.hash, 'Preserved original evidence.', 'Evidence.', 0, target.source_units))
+        const records = readPreparationHints(preparation).flatMap(target => summaryRecords(target.id, target.hash, 'Preserved original evidence.', 'Evidence.', 0, target.source_units))
         return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
       const instruction = texts.findLast(text => text.includes('Targets (locate each block by its number and hash):\n'))
       if (instruction === undefined) throw new Error('Unhandled actual Decision lost its targets')
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 1 as const } })))
+      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })))
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-retired-unhandled-error'), agentOptions: route })
     // The existing public Cordis exporter receives the actual TF object only after its
@@ -1282,7 +1285,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const instruction = request.messages.filter(message => message.role === 'user').flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
         .findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (instruction === undefined) throw new Error('Background continuation lost its real summary targets')
-      const records = readPreparationHints(instruction).flatMap(target => auditFixture(target.id, target.hash, 'Preserved original evidence.', 'Evidence.', 0, target.source_units))
+      const records = readPreparationHints(instruction).flatMap(target => summaryRecords(target.id, target.hash, 'Preserved original evidence.', 'Evidence.', 0, target.source_units))
       return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } }, { type: 'finish', reason: { kind: 'stop' } }]
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-retired-unhandled-background'), agentOptions: route })
@@ -1475,7 +1478,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const preparation = texts.findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (preparation !== undefined) {
         if (++preparations !== 1) throw new LlmError('Actual concurrent background AUTH', 'AUTH')
-        const records = readPreparationHints(preparation).flatMap(target => auditFixture(target.id, target.hash, 'First actual completed evidence.', 'Evidence.', 0, target.source_units))
+        const records = readPreparationHints(preparation).flatMap(target => summaryRecords(target.id, target.hash, 'First actual completed evidence.', 'Evidence.', 0, target.source_units))
         return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
           { type: 'usage', usage: { inputTokens: 17, outputTokens: 11, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
@@ -1578,7 +1581,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const preparation = texts.findLast(text => text.includes('The following JSON array lists the target blocks'))
       if (preparation !== undefined) {
         if (++preparations !== 1) throw new LlmError('Actual background failure concurrent with authorized Decision', 'AUTH')
-        const records = readPreparationHints(preparation).flatMap(target => auditFixture(target.id, target.hash, 'Preserved actual evidence.', 'Evidence.', 0, target.source_units))
+        const records = readPreparationHints(preparation).flatMap(target => summaryRecords(target.id, target.hash, 'Preserved actual evidence.', 'Evidence.', 0, target.source_units))
         return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
           { type: 'usage', usage: { inputTokens: 17, outputTokens: 11, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
@@ -1589,7 +1592,7 @@ describe('actual Runtime M2 preparation entry', () => {
       // Holding the later UI answer still puts actual silence after authorization.
       await errorEntered.promise
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 1 as const } })),
+      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
     }, { upper: 100, lower: 0.9 })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-authorized-silence'), agentOptions: route })
@@ -1888,7 +1891,7 @@ describe('actual Runtime M2 preparation entry', () => {
         && message.content.some(part => part.type === 'text' && part.text.includes('The following JSON array lists the target blocks')))
       if (instruction === undefined) throw new Error('Retry lost the original preparation source index')
       const records = readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join(''))
-        .flatMap(target => auditFixture(target.id, target.hash, 'Actually accepted retry detail', 'Actually accepted retry memory', 0, target.source_units))
+        .flatMap(target => summaryRecords(target.id, target.hash, 'Actually accepted retry detail', 'Actually accepted retry memory', 0, target.source_units))
       return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
         { type: 'usage', usage: { inputTokens: 23, outputTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
     })
@@ -2185,7 +2188,7 @@ describe('actual Runtime M2 preparation entry', () => {
         && message.content.some(part => part.type === 'text' && part.text.includes('The following JSON array lists the target blocks')))
       if (instruction === undefined) throw new Error('Real preparation request lost its protocol source index')
       const hints = readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join(''))
-      const records = hints.flatMap(target => auditFixture(target.id, target.hash, `Accepted identical summary ${target.id}`,
+      const records = hints.flatMap(target => summaryRecords(target.id, target.hash, `Accepted identical summary ${target.id}`,
         `Accepted identical summary ${target.id}`, 0, target.source_units))
       return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records }) } },
         { type: 'usage', usage: { inputTokens: 21, outputTokens: 13, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]

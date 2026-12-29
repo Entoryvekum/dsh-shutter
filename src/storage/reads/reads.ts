@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { SESSION_READS } from '../core/schema.js'
 import { canonicalJson } from '../core/canonical-json.js'
-import { readCurrentQuality } from '../accounting/quality-period.js'
+import { readCurrentQuality, readAgeCorrection } from '../accounting/quality-period.js'
 import { readCurrentBlockProtection } from '../maintenance/block-protection.js'
 import type { CurrentBlockProtectionReader } from '../maintenance/block-protection.js'
 import {
@@ -593,6 +593,7 @@ export function readBlocks(database: DatabaseSync, input: BlockPageInput): Block
       .map((row) => currentBlock(database, row, protectedSources))
     return {
       basisActivityId: activityBasis(basis(database)),
+      ...readAgeCorrection(database),
       foregroundHistory: readForegroundHistory(database, readAcceptedRawEnd(database)),
       blocks: page,
       nextAfterNumber: rows.length > input.limit ? page.at(-1)!.blockNumber : null,

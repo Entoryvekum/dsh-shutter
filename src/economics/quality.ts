@@ -1,4 +1,5 @@
-import { readContextQuality, readQualityCorrection } from './context-quality.js'
+import { isContextExhausted, readContextQuality, readQualityCorrection } from './context-quality.js'
+import { correctedTokens } from './token-correction.js'
 import { activityBasis, activityId, routeId } from '../storage/primitives.js'
 import type { ActivityBasis, ActivityId } from '../storage/primitives.js'
 import type { PriceRule, QualityUsageGroup } from '../storage/accounting/economic-model.js'
@@ -19,6 +20,7 @@ export interface QualityMeasurement {
   readonly dependsOnActivityId: ActivityId
   readonly basisActivityId: ActivityBasis
   readonly inputTokens: number
+  readonly tokenCorrection?: number
   readonly baselineMeasurementActivityId: ActivityId
 }
 export interface QualityContributionInput {
@@ -51,6 +53,7 @@ function measurement(value: QualityMeasurement, basis: ActivityBasis): void {
   activityBasis(value.basisActivityId)
   activityId(value.baselineMeasurementActivityId)
   integer(value.inputTokens, 'quality context tokens')
+  correctedTokens(value.inputTokens, value.tokenCorrection)
   if (
     value.basisActivityId > basis ||
     value.dependsOnActivityId > basis ||
@@ -59,6 +62,32 @@ function measurement(value: QualityMeasurement, basis: ActivityBasis): void {
     value.baselineMeasurementActivityId > value.activityId
   )
     throw new Error('Quality measurement has invalid accepted sources')
+}
+
+/** Pure complete source proof before applying the context curve or pricing usage. */
+function validateMeasurements(input: QualityContributionInput): void {
+  if (input.current !== null) measurement(input.current, input.basisActivityId)
+  if (input.baseline !== null) measurement(input.baseline, input.basisActivityId)
+  if (input.firstExhaustion !== null) {
+    measurement(input.firstExhaustion, input.basisActivityId)
+    if (
+      !isContextExhausted(input.firstExhaustion.inputTokens, input.firstExhaustion.tokenCorrection)
+    )
+      throw new Error('Exhaustion source is below the hard endpoint')
+  }
+  const current = input.current
+  const baseline = input.baseline
+  if ((current === null) !== (baseline === null))
+    throw new Error('Quality current and baseline references must be paired')
+  if (
+    current !== null &&
+    baseline !== null &&
+    (current.baselineMeasurementActivityId !== baseline.activityId ||
+      baseline.baselineMeasurementActivityId !== baseline.activityId ||
+      baseline.activityId > current.activityId ||
+      baseline.basisActivityId > current.basisActivityId)
+  )
+    throw new Error('Quality baseline differs from the adopted current input')
 }
 
 function localPeriod(
@@ -127,38 +156,28 @@ export function readQualityContribution(
   activityBasis(input.basisActivityId)
   integer(input.targetCount, 'quality target count')
   validateSetupCost(K)
-  if (input.current !== null) measurement(input.current, input.basisActivityId)
-  if (input.baseline !== null) measurement(input.baseline, input.basisActivityId)
-  if (input.firstExhaustion !== null) {
-    measurement(input.firstExhaustion, input.basisActivityId)
-    if (input.firstExhaustion.inputTokens < 896_000)
-      throw new Error('Exhaustion source is below the hard endpoint')
-  }
+  validateMeasurements(input)
   const current = input.current
   const baseline = input.baseline
-  if ((current === null) !== (baseline === null))
-    throw new Error('Quality current and baseline references must be paired')
-  if (
-    current !== null &&
-    baseline !== null &&
-    (current.baselineMeasurementActivityId !== baseline.activityId ||
-      baseline.baselineMeasurementActivityId !== baseline.activityId ||
-      baseline.activityId > current.activityId ||
-      baseline.basisActivityId > current.basisActivityId)
-  )
-    throw new Error('Quality baseline differs from the adopted current input')
-  const curve = current === null ? null : readContextQuality(current.inputTokens)
+  const contextTokens =
+    current === null ? null : correctedTokens(current.inputTokens, current.tokenCorrection)
+  const baselineTokens =
+    baseline === null ? null : correctedTokens(baseline.inputTokens, baseline.tokenCorrection)
+  const curve = contextTokens === null ? null : readContextQuality(contextTokens)
   if (curve?.kind === 'exhausted' && input.firstExhaustion === null) {
     throw new Error('Adopted exhausted current input is missing its indexed first-exhaustion fact')
   }
   const exhaustedSource = input.firstExhaustion
   const base = {
     modelRule: 'token-quality-v1' as const,
-    contextTokens: current?.inputTokens ?? null,
+    contextTokens,
     relativeSuccess: exhaustedSource !== null ? 0 : (curve?.relativeSuccess ?? null),
     exhausted: exhaustedSource !== null,
     exhaustedMeasurementActivityId: exhaustedSource?.activityId ?? null,
-    exhaustedContextTokens: exhaustedSource?.inputTokens ?? null,
+    exhaustedContextTokens:
+      exhaustedSource === null
+        ? null
+        : correctedTokens(exhaustedSource.inputTokens, exhaustedSource.tokenCorrection),
   }
   if (input.targetCount === 0)
     return Object.freeze({
@@ -183,7 +202,7 @@ export function readQualityContribution(
     })
   }
   if (curve.kind !== 'finite') throw new Error('Unreported quality exhaustion')
-  const growth = Math.max(0, current.inputTokens - baseline.inputTokens)
+  const growth = Math.max(0, contextTokens! - baselineTokens!)
   if (curve.logDecayPerToken === 0 || growth === 0) {
     // Supplied source contradictions are still damage; unnecessary currency arithmetic is not requested.
     localPeriod(input, false)
@@ -210,7 +229,7 @@ export function readQualityContribution(
       reason: 'usage',
     })
   const result = readQualityCorrection({
-    contextTokens: current.inputTokens,
+    contextTokens: contextTokens!,
     contextGrowthTokens: growth,
     cycleCost: finiteAmount(A.amount + K.amount, 'quality cycle cost'),
   })

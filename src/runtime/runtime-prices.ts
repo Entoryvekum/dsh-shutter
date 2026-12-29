@@ -23,8 +23,13 @@ function rules(value: unknown): Readonly<Record<string, PriceRuleInput>> {
   for (const [model, candidate] of Object.entries(record(value))) {
     name(model)
     const shape = record(candidate)
-    if (!hasSortedEnumerableKeys(shape, 'fixedCost,tiers'))
-      throw new TypeError('Configured prices contain only fixedCost and complete tiers')
+    if (
+      !hasSortedEnumerableKeys(shape, 'fixedCost,tiers') &&
+      !hasSortedEnumerableKeys(shape, 'fixedCost,tiers,tokenCorrection')
+    )
+      throw new TypeError(
+        'Configured prices contain fixedCost, complete tiers and optional tokenCorrection',
+      )
     // The sole price validator owns all numeric, tier and whole-input rules. This
     // boundary only excludes unrelated historical identities from configuration.
     const candidateRule = candidate as PriceRuleInput

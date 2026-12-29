@@ -28,7 +28,8 @@ async function fixture(mode: 'renewal' | 'mixed' | 'authorized') {
     return { input, d: completeDecision(f.db, input).acceptance.decisionActivityId }
   })() : f.completeTask(task, choices)
   function insert(table: string, row: Record<string, SQLOutputValue>) {
-    const keys = Object.keys(row)
+    // table_info excludes generated columns. Recompute them from the copied source.
+    const keys = target.prepare(`PRAGMA table_info(${table})`).all().map(column => String(column.name))
     target.prepare(`INSERT INTO ${table}(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(key => row[key]!))
   }
   function install(omitRating = false) {

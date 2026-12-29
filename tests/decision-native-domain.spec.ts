@@ -34,7 +34,7 @@ afterAll(async () => { await meter.dispose() })
  * worker/Ordered owner, DSH replacement/checkpoint or receipt acceptance is claimed. */
 describe('actual decision Native producer accepted by the SQL domain', () => {
   it.each([false, true])('accepts the scheduled route only, with an opaque foreground settlement=%s', async opaque => {
-    const f = await decisionEconomicFixture()
+    const f = await decisionEconomicFixture({ originalText: 'original source detail '.repeat(20) })
     try {
       if (opaque) f.unassociated(false)
       const capture = captureContext(f.db, { rawEnd: rawCut(f.session.seq), blockNumbers: f.input.targets.map(target => target.blockNumber) })
@@ -49,7 +49,7 @@ describe('actual decision Native producer accepted by the SQL domain', () => {
             if (typeof value !== 'string') throw new Error('Accepted summary fixture lost its actual text payload')
             return value
           }
-          return { captured, targetRepresentation: 'hidden', prepared: { summary, rating, reduced: body(summary.reducedPayloadId), minimal: body(summary.minimalPayloadId) } }
+          return { captured, targetRepresentation: 'reduced', prepared: { summary, rating, reduced: body(summary.reducedPayloadId), minimal: body(summary.minimalPayloadId) } }
         }) }
       const measured = await measureFixedBlockReadings({ ...input, targets: [] }, meter)
       const precheck = acceptPrecheck(f.db, { context: measured.context, blocks: [], history: { dependsOnActivityId: capture.dependsOnActivityId!,
@@ -70,7 +70,7 @@ describe('actual decision Native producer accepted by the SQL domain', () => {
       const retry = start(base.startActivityId, [{ responseEndActivityId: firstEnd.endActivityId }])
       const end = finishMaintenanceCall(f.db, { startActivityId: retry.startActivityId, endKind: 'complete', pullObserved: true,
         response: prepareMaintenanceResponse({ streamOutcome: { finish: { kind: 'stop' } }, assembledResponse: [{ type: 'text', text: 'complete choices' }], replayMessage: null, retainedToolCalls: null }) }).acceptance
-      const choices = capture.blocks.map(captured => ({ blockNumber: captured.block.blockNumber, hash: captured.block.hash!, targetRepresentation: 'hidden' as const, retentionLevel: null }))
+      const choices = capture.blocks.map(captured => ({ blockNumber: captured.block.blockNumber, hash: captured.block.hash!, targetRepresentation: 'reduced' as const, retentionLevel: 2 as const }))
       const plan = await inspectFixedContextPlan(input, meter)
       expect(plan.inputTokens).toBe(measured.context.inputTokens); expect(plan.planTokens).toBeLessThan(plan.inputTokens)
       expect(input.choices.map(choice => choice.captured.block.blockNumber)).toEqual([2, 1])

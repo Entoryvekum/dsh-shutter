@@ -81,6 +81,13 @@ export const UIStatisticsSchema = z
   )
 export type UIStatistics = z.infer<typeof UIStatisticsSchema>
 export const UIFooterSchema = z.strictObject({
+  comparison: z
+    .strictObject({
+      contextMeasurementActivityId: z.number().int().positive(),
+      benefit: z.number().finite().nullable(),
+      threshold: z.number().finite().nonnegative().nullable(),
+    })
+    .optional(),
   owner: z.string().min(1),
   statistics: UIStatisticsSchema.nullable(),
   stale: z.boolean(),

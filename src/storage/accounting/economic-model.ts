@@ -17,6 +17,8 @@ export interface PriceTier {
 }
 
 export interface PriceRuleInput {
+  /** Model token estimate per local recipe token; omission means one. */
+  readonly tokenCorrection?: number
   /** Same currency, once per whole authorized batch; it is not a real provider bill. */
   readonly fixedCost: number
   readonly tiers: readonly PriceTier[]

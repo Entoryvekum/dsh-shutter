@@ -73,7 +73,8 @@ describe('bounded true-receipt recovery anchor',()=>{
       expect(carrier).toBeDefined();expect(canonicalJsonHash(event).hash).toBe(second.eventHash)
       // decisionKey is deterministic; the actual public Message id is the independently
       // generated UUID included in the complete persisted event hash, not a SQL field.
-      const data=event.data as {message:{id:string}};expect(data.message.id).toMatch(/^[0-9a-f-]{36}$/i)
+      if(event.type!=='user/message') throw new Error('Expected a reduced receipt')
+      expect(event.data.id).toMatch(/^[0-9a-f-]{36}$/i)
       expect(Object.keys(second).sort()).toEqual(['activityId','eventHash','eventType','seq'])
       expect(()=>readRecoveryAnchor(f.db,{rawEnd:rawCut(f.session.seq+1)})).toThrow('not been accepted')
       expect(()=>readRawRefsInTransaction(f.db,{fromSeq:rawSeq(0),toSeq:rawCut(0)})).toThrow('consistent transaction')

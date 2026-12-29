@@ -21,7 +21,7 @@ import type { StoreCommit } from '../src/storage/core/store-types.js'
 import type { FixedSourceRequestControls } from '../src/call/request-controls.js'
 import { createStartupTestContext } from './startup-context.js'
 import { readPreparationHints } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { auditFixture, summaryRecords } from './preparation-record-fixture.js'
 
 const {SessionStore}=await import(new URL('../dist/storage/session-store.js',import.meta.url).href) as typeof import('../src/storage/session-store.js')
 const {installStorageOwner,claimStorageBinding}=await import(new URL('../dist/storage/core/owner.js',import.meta.url).href) as typeof import('../src/storage/core/owner.js')
@@ -89,7 +89,7 @@ export async function maintenanceDecisionFixture(config:{count?:number;force?:bo
       preparationRequests.push(request)
       const text=request.messages.findLast(message=>message.role==='user'&&message.content.some(part=>part.type==='text'&&part.text.includes('The following JSON array lists the target blocks')))
         ?.content.filter(part=>part.type==='text').map(part=>part.text).join('')
-      const records=config.summaryRunner ? readPreparationHints(text!).flatMap(target=>auditFixture(target.id,target.hash,large,config.longSummary?large:'tiny',0,target.source_units)) : results.flatMap(result=>result.audit)
+      const records=config.summaryRunner ? readPreparationHints(text!).flatMap(target=>summaryRecords(target.id,target.hash,large,config.longSummary?large:'tiny',0,target.source_units)) : results.flatMap(result=>result.audit)
       yield{type:'block-end',index:0,block:{type:'text',text:JSON.stringify({records})}}
       yield{type:'usage',usage:{inputTokens:7,outputTokens:5,cacheReadTokens:0,cacheWriteTokens:0}};yield{type:'finish',reason:{kind:'stop'}}
     }})

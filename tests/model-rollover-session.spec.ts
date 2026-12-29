@@ -128,7 +128,7 @@ describe('actual original-price model changes and settlements', () => {
     try {
       const block = await prepare(f), before = await f.overview(), sample = block.sample!
       f.selectModel('costly')
-      remove = f.ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+      remove = f.ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
       let attempt = 0
       vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
         f.trace.push('foreground'); f.adapter.requests.push(request); attempt++

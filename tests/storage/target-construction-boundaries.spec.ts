@@ -214,9 +214,11 @@ describe('target reconstruction source boundaries', () => {
   it.each(['reduced', 'minimal'] as const)('retains final visible %s ratings and the original before/after control lineage', async representation => {
     const f = await targetConstructionFixture()
     try {
-      const d = f.complete(f.input.targets.map(target => ({ blockNumber: target.blockNumber,
-        hash: String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash), targetRepresentation: representation, retentionLevel: 4 }))).d
-      adoptBefore(f.db, f.reading(d)); f.receipt(d); f.receipt(d)
+      const choices = f.input.targets.map(target => ({ blockNumber: target.blockNumber,
+        hash: String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash), targetRepresentation: representation, retentionLevel: 4 as const }))
+      const d = representation === 'reduced' ? f.complete(choices).d : f.authorizeFromReduced(choices)
+      if (representation === 'reduced') adoptBefore(f.db, f.reading(d))
+      f.receipt(d); f.receipt(d)
       const t = f.target(); constructTarget(t.db, t.paths, 'decision-meter', prepareTargetReconstruction(f.material()))
       expect(t.db.prepare('SELECT representation,rating.retentionLevel FROM blocks AS block JOIN block_ratings AS rating ON rating.activityId=block.currentRatingActivityId AND rating.blockNumber=block.number WHERE block.summaryActivityId IS NOT NULL ORDER BY block.number').all())
         .toEqual([{ representation, retentionLevel: 4n }, { representation, retentionLevel: 4n }])

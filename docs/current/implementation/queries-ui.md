@@ -51,7 +51,7 @@ Overview用sessionId、enrollmentActivityId、basisActivityId和acceptedRawEnd�
 
 当前属性与使其成立的事实同事务更新。通知只要求刷新，不额外证明提交；缺派生行或坏统计直接报错，不能返回空会话或零统计。
 
-活跃图标、待答错误、首轮开关意愿和价格提示取宿主观察。任务没有end只表示尚未完整接受，不能反推出running。历史决策沿原经济依据展示；没有固定plan就不生成即时经济数字。
+活跃图标、待答错误、首轮开关意愿、窗口和价格提示取宿主观察。任务没有end只表示尚未完整接受，不能反推出running。历史决策沿原经济依据展示；没有固定plan就不生成即时经济数字。
 
 ### 2.2 CurrentBlock与样本选择
 
@@ -63,7 +63,7 @@ Raw/reduced/minimal占用从同份样本的对应完整长度减hidden取得，�
 
 ### 2.3 费用与详情
 
-local/provider分别返回已知小计和完整性，不相加，不拿一套补另一套。失败调用已有费用仍保留；摘要费用比采用本地口径，分母为零时不可定义。
+local/provider分别返回已知小计和完整性，不相加，不拿一套补另一套。失败调用已有费用仍保留。完整账单仍使用 readOverview 的 summaryCostRatio，分母为零时为 not-applicable。该读数为 unknown 且同一概览的 local.total.knownSubtotal 大于零时，详情和复制文本展示 local.purposes.summary.knownSubtotal 除以该小计的百分比，注明“按已知费用”。其余 unknown 仍显示未知。展示不写回账单，也不改变调度依据。
 
 readCallDetails沿明确task/call查询输入、响应、validation、原价、两套计量和经济证据。当前属性与历史决策不可互相覆盖，详情读取不重判授权或重算历史费用。
 
@@ -112,7 +112,11 @@ publishedSessionIds表示实际已发布reader。协议owner区分发布归属�
 
 全局watch发布宿主当前观察和读取入口发布情况，不轮询历史事实。watchSession绑定实际reader occurrence，发送ready说明可读，带真实提交依据的invalidated要求刷新。
 
+底栏的本地长度取自 readOverview 的 quality.current。context 和 after 都按该读数的 tokenCorrection 修正完整 inputTokens。正常预检使用 decisionThreshold 同时得到实际比较的收益、下门槛和严格比较结果。通过 shutter/decision-threshold 将 contextMeasurementActivityId、benefit 和 threshold 交给 MaintenanceUI，缺证的金额为 null。按已发布 reader 实例保留当前观察，全局 watch 通过可选的 footers[].comparison 发布。没有正常比较或收到首条替换回执时撤下。客户端只在在线正常或维护中、且当前 context 的 activityId 相符时展示。该观察不落库，不触发计量，不参与授权。
+
 rawRange只控制任务查询范围，不决定watchSession寿命。来自同一条订阅的各次RPC结果，仍分别解释其basis、范围和完整性，不合成为未经保证的全量snapshot。
+
+watch 接受全局快照、watchSession 接受 ready 后，各自的流意外结束由客户端按 gateway/carrier-lost 交给 DSH RemoteStream 接续。全局失联立即撤回快照、待答入口及各会话旧读源，单个会话失联只撤回该读源。即使同一连接和会话仍在，新订阅也须重新接受初始状态。首项前空流、协议错误和宿主返回的业务错误不按断流重试。主动释放沿用正常取消。
 
 浏览器断连只结束它的订阅和等待。已经发出的命令、SQL及读取仍由原所有者收尾，不以客户端流结束证明插件卸载或Agent退出。
 

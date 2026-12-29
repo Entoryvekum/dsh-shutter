@@ -30,6 +30,9 @@ try {
   const { boot } = await import('@deepseek-ai/dsh-app-boot')
   ctx = await boot('source-entry-memory', configuration)
   class Adapter extends LlmAdapter {
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+    }
     async *stream() {
       yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ordinary prior answer' } }
       yield { type: 'finish', reason: { kind: 'stop' } }

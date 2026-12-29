@@ -262,13 +262,13 @@ function evaluate(
   let H = 0
   let Hu = 0
   for (const group of contributions) {
-    const hit = group.rule.tiers[group.tierOrdinal]!.hitPrice
+    const hit = group.rule.tiers[group.tierOrdinal]!.hitPrice * (group.rule.tokenCorrection ?? 1)
     H = finiteAmount(H + finiteAmount(hit * group.P, 'group H'), 'H subtotal')
     Hu = finiteAmount(Hu + finiteAmount(hit * group.V, 'group Hu'), 'Hu subtotal')
   }
   // Exceptional known contributions are grouped as integers before currency multiplication, too.
   for (const group of extra.values()) {
-    const hit = group.price.tiers[0]!.hitPrice
+    const hit = group.price.tiers[0]!.hitPrice * (group.price.tokenCorrection ?? 1)
     H = finiteAmount(
       H + finiteAmount(hit * exactInteger(group.P, 'exception token calls'), 'exception H'),
       'H subtotal',

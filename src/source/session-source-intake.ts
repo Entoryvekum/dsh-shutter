@@ -54,6 +54,7 @@ export interface SessionSourceEntry {
 }
 
 export interface SessionSourceIntakeOptions {
+  readonly correctionFor?: ((request: FixedSourceRequestControls) => number) | undefined
   readonly effortMapping?: EffortMapping | undefined
   readonly agent: Agent
   readonly binding: Binding<SessionStore>
@@ -179,6 +180,7 @@ export class SessionSourceIntake implements ForegroundSessionSource {
       sink,
       persistence,
       effortMapping: options.effortMapping,
+      correctionFor: options.correctionFor,
       loadSummary: options.loadSummary,
       replacement: options.replacement,
       onFailure: options.onFailure,
@@ -397,6 +399,16 @@ export class SessionSourceIntake implements ForegroundSessionSource {
     )
   }
 
+  /** Pure capture of the ordinary measurement policy. Only its local delta is persisted. */
+  fixContextControls(
+    request: FixedSourceRequestControls,
+    history: Parameters<typeof fixMeterSource>[1],
+  ): FixedSourceControls {
+    const fixed = fixMeterSource(request, history, this.effortMapping)
+    const tokenCorrection = this.options.correctionFor?.(request) ?? 1
+    return tokenCorrection === 1 ? fixed : Object.freeze({ ...fixed, tokenCorrection })
+  }
+
   get effortMapping() {
     return this.options.effortMapping
   }
@@ -467,7 +479,7 @@ export class SessionSourceIntake implements ForegroundSessionSource {
           return this.loadFixedSource(
             capture,
             surface,
-            fixMeterSource(fixedControls, { loggedHeader, loggedToolHistory }, this.effortMapping),
+            this.fixContextControls(fixedControls, { loggedHeader, loggedToolHistory }),
             { ...source, replayData, projectionDefinitions: definitions, capture },
           )
         }

@@ -34,7 +34,6 @@ import {
 import { preparationPrompt } from './preparation-prompt.js'
 import type { PreparationPromptTarget } from './preparation-prompt.js'
 import { parsePreparationJson } from './preparation-json.js'
-import { preparationAnchorAccuracy } from './preparation-records.js'
 import type { ValidatedPreparation } from './preparation-records.js'
 import { diagnosePreparationBatch } from './preparation-diagnostics.js'
 import {
@@ -97,17 +96,20 @@ function settings(original: MaintenanceCallSettings): MaintenanceCallSettings {
 }
 type Recovered = ReturnType<typeof diagnosePreparationBatch>['recovered']
 
-/** Compare the task's recovered values after edits, never raw record counts or block tags. */
+/** Compare the task's recovered values after supplementation, never raw record counts or block tags. */
 function summaryProgress(previous: Recovered, current: Recovered): Set<number> {
   const changed = new Set<number>()
   for (const block of current) {
     const before = previous.find((item) => item.number === block.number)
-    const prior = new Map(before?.fragments.map((fragment) => [fragment.id, fragment.text]))
+    const prior = before?.entries ?? []
     if (
-      (block.inventory && !before?.inventory) ||
+      (block.reduced && !before?.reduced) ||
       (block.rating && !before?.rating) ||
       (block.minimal && !before?.minimal) ||
-      block.fragments.some((fragment) => prior.get(fragment.id) !== fragment.text)
+      block.entries.some(
+        (entry, index) =>
+          prior[index]?.source !== entry.source || prior[index]?.text !== entry.text,
+      )
     )
       changed.add(block.number)
   }
@@ -127,8 +129,8 @@ function summaryFeedback(
     .filter((block) => !accepted.has(block.number))
     .map((block) => ({
       id: block.number,
-      fragments: block.fragments.map((fragment) => fragment.id),
-      inventory: block.inventory,
+      entries: block.entries.map((entry) => entry.source),
+      reduced: block.reduced,
       minimal: block.minimal,
       rating: block.rating,
     }))
@@ -155,7 +157,7 @@ async function measured<T>(operation: MeterOperation<T>): Promise<T> {
     if ('cause' in value && value.cause !== cause)
       throw new AggregateError(
         [value.cause, cause],
-        'Decision Native result and actual exit failed',
+        'Maintenance Native result and actual exit failed',
         { cause: value.cause },
       )
     throw cause
@@ -207,7 +209,7 @@ export class MaintenanceRunner implements ActualReferenceOwner {
       )
       if (task.purpose !== 'summary')
         throw new TypeError('Summary runner requires its actual summary task')
-      const { events, projection, targets } = this.summarySource(task)
+      const { events, projection, targets } = await this.summarySource(task, signal)
       const addresses = await binding.ordered.captureCurrent(async () => ({
         raws: await binding.store.readRawRefsBySeqs({
           seqs: projection.nodes.map((node) => rawSeq(node.seq)),
@@ -249,8 +251,8 @@ export class MaintenanceRunner implements ActualReferenceOwner {
     })
   }
 
-  /** Pure same-cut summary material; no SQL reservation or source recapture is introduced. */
-  private summarySource(task: SummaryTaskPreparation) {
+  /** Read-only same-cut summary material; no SQL reservation or source recapture is introduced. */
+  private async summarySource(task: SummaryTaskPreparation, signal: AbortSignal) {
     const { binding } = this.options
     const source = this.options.sourceAt(task.rawEnd)
     const events = Object.freeze(source.rawPrefix.slice(0, task.rawEnd))
@@ -273,12 +275,17 @@ export class MaintenanceRunner implements ActualReferenceOwner {
       source.capture.firstManagedRawBoundary,
       (seq) => readShutterProjectionSource(events[seq]!),
     )
-    const targets = readSummaryPreparationTargets(
+    const targets = await readSummaryPreparationTargets(
       task,
       surface,
       projection,
       events,
       folded.projectedMessages,
+      (text, split) => {
+        binding.signal.throwIfAborted()
+        throwIfMaintenanceStopped(task.taskStartActivityId, signal)
+        return measured(this.options.meter.sourceWindows(text, split))
+      },
     )
     return { events, projection, targets }
   }
@@ -558,7 +565,6 @@ export class MaintenanceRunner implements ActualReferenceOwner {
           diagnostic: {
             parser: parsed.issue ?? null,
             diagnostics: result.diagnostics,
-            anchorAccuracy: preparationAnchorAccuracy(parsed.records, requested) ?? null,
             ignoredToolCalls: decoded.retainedToolCalls!.length,
           } as unknown as JsonValue,
           targets: (result.action === 'retry-batch' ? targets : requested).map((target) => ({

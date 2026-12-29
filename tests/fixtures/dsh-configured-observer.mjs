@@ -16,6 +16,9 @@ export function apply(ctx) {
     agentsBeforeLoop:[...ctx.agents.list()],loopBeforeLoop:ctx.get('agentLoop'), shutterBeforeLoop: ctx.get('shutter') }
   ctx.provide('dshV3Probe', probe)
   class Adapter extends LlmAdapter {
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: model, context: { contextWindow: 1_000_000 } }
+    }
     async *stream(request) {
       probe.requests.push({ request, shutter: ctx.get('shutter') })
       requested.resolve(request)

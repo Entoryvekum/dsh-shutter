@@ -10,7 +10,7 @@ import {
 } from '../source/block-tag.js'
 import type { ContextMeter } from '../measurement/context-meter.js'
 import { measureFixedOriginalHistory } from '../measurement/fixed-original-history.js'
-import { BLOCK_SEAL_THRESHOLD_TOKENS, canSealMessages } from '../source/seal-boundary.js'
+import { exceedsSealThreshold, canSealMessages } from '../source/seal-boundary.js'
 import { canonicalJsonHash } from '../storage/core/canonical-json.js'
 import type { Binding } from '../storage/core/owner.js'
 import type { SessionStore } from '../storage/session-store.js'
@@ -121,7 +121,11 @@ export class RuntimeBlockBoundary {
 
   /** The caller already joined its Driver before this cut. Threshold IO belongs to that
    * caller's Binding actual; a cancelled waiter cannot abandon it or append a new end. */
-  async prepare(requestSignal: AbortSignal, signal: AbortSignal): Promise<void> {
+  async prepare(
+    requestSignal: AbortSignal,
+    signal: AbortSignal,
+    correction?: number,
+  ): Promise<void> {
     const { binding, agent, meter } = this
     const end = rawCut(agent.session.seq)
     const source = await this.intake.captureContext(end, [])
@@ -134,7 +138,7 @@ export class RuntimeBlockBoundary {
     const messages = this.sealableMessages(events, closure)
     if (messages === undefined || messages.length === 0) return
     const tokens = await nativeResult(meter.countRange(messages, signal))
-    if (tokens <= BLOCK_SEAL_THRESHOLD_TOKENS) return
+    if (!exceedsSealThreshold(tokens, correction)) return
     signal.throwIfAborted()
     if (requestSignal.aborted) return // Counting succeeded; no end has been issued.
     const start = this.source.at(open.block.startTagSeq)

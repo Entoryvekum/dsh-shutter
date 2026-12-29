@@ -168,14 +168,14 @@ describe('permanent pending sources and actual before adoption',()=>{
   })
 
   it('keeps logical block order with nonmonotonic compressed carrier seq and reads completed batches as empty',async()=>{
-    const f=await fixture(),first=f.complete(f.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:'reduced',retentionLevel:1})))
+    const f=await fixture(),first=f.complete(f.input.targets.map(target=>({blockNumber:target.blockNumber,hash:String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash),targetRepresentation:'reduced',retentionLevel:2})))
     const reading=f.reading(first.d),adoption=adoptBefore(f.db,reading),old=readPendingApplications(f.db,{decisionActivityId:first.d}).applications[0]!
     const receipt2=f.partial(first.d,old.targets[1]!),receipt1=f.partial(first.d,old.targets[0]!)
     expect(receipt1).toBeGreaterThan(receipt2);expect(readPendingApplications(f.db,{decisionActivityId:first.d}).applications).toEqual([])
     expect(adoptBefore(f.db,reading)).toEqual({acceptance:adoption.acceptance,changed:false})
-    f.user('later original advances the retained L1 lifetime')
+    f.user('later original advances the retained L2 lifetime')
     const fixed=captureContext(f.db,{rawEnd:rawCut(f.session.seq),blockNumbers:[]}),measured=acceptPrecheck(f.db,{context:{dependsOnActivityId:fixed.dependsOnActivityId!,basisActivityId:fixed.basisActivityId,inputTokens:300,controlOverrides:null},
-      history:{dependsOnActivityId:fixed.dependsOnActivityId!,reading:{tokens:20000,anchorStartSeq:rawSeq(0),conversionBoundarySeq:rawCut(f.session.seq),anchorOffset:0}},
+      history:{dependsOnActivityId:fixed.dependsOnActivityId!,reading:{tokens:60000,anchorStartSeq:rawSeq(0),conversionBoundarySeq:rawCut(f.session.seq),anchorOffset:0}},
       blocks:[receipt1,receipt2].map((receipt,index)=>({blockNumber:blockNumber(index+1),sourceRepresentation:'reduced' as const,ratingActivityId:receipt,rawContextTokens:350,reducedContextTokens:300,minimalContextTokens:100,hiddenContextTokens:50,prefixContextTokens:10}))}).acceptance
     const later=f.completeTask(f.task(measured.contextMeasurementActivityId,measured.samples.map(sample=>({blockNumber:sample.blockNumber,measurementActivityId:sample.activityId})),undefined,true)).d
     const pending=readPendingApplications(f.db,{decisionActivityId:later}).applications[0]!

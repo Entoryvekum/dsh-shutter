@@ -57,9 +57,9 @@ describe('actual built-worker loaded decision/receipt page', () => {
       for (let index = 0; index < 2; index++) {
         const pending = (await store.readPendingApplications({ decisionActivityId: accepted.d })).applications[0]!, target = pending.targets[0]!, nodes = f.session.surface.nodes
         const start = nodes.indexOf(SessionSeq(target.original[0]!.seq)), end = nodes.indexOf(SessionSeq(target.original.at(-1)!.seq)), seqs = nodes.slice(start, end + 1)
-        const message = buildReplacementCarrier({ decisionKey: pending.decisionKey, ownerSessionId: f.paths.sessionId, choice: target.choice as Parameters<typeof buildReplacementCarrier>[0]['choice'], text: null })
-        if (message.role !== 'system' || start < 0 || end < start) throw new Error('Actual selected formal carrier source')
-        const event = f.session.append('system/message', { turn: 1, step: 1, message }, { surfaceOp: { op: 'replace', startSeq: seqs[0]!, endSeq: seqs.at(-1)! }, sourceEventSeqs: seqs })
+        const message = buildReplacementCarrier({ decisionKey: pending.decisionKey, ownerSessionId: f.paths.sessionId, choice: target.choice as Parameters<typeof buildReplacementCarrier>[0]['choice'], text: 'reduced' })
+        if (message.role !== 'user' || start < 0 || end < start) throw new Error('Actual selected formal carrier source')
+        const event = f.session.append('user/message', message, { surfaceOp: { op: 'replace', startSeq: seqs[0]!, endSeq: seqs.at(-1)! }, sourceEventSeqs: seqs })
         const receipt = await store.acceptReplacement({ decisionActivityId: accepted.d, blockNumber: target.choice.blockNumber, event,
           after: index === 0 ? null : { beforeMeasurementActivityId: before.measurementActivityId, inputTokens: 80, rawEnd: rawCut(event.seq + 1), history: { measurementActivityId: pending.before!.measurement.foregroundHistoryMeasurementActivityId } } })
         const page = await store.readDecisionTasks(refresh)

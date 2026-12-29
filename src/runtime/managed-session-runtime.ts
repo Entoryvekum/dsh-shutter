@@ -170,6 +170,9 @@ export class ManagedSessionRuntime {
       sink: this.sink,
       persistence,
       entry,
+      correctionFor: (request) =>
+        readRuntimePrice(this.prices, { provider: request.provider!, model: request.model! })
+          ?.tokenCorrection ?? 1,
       effortMapping,
       replacement: (event, preceding) => this.application.observeReplacement(event, preceding),
       onFailure: (cause) => this.fail(cause),
@@ -378,7 +381,7 @@ export class ManagedSessionRuntime {
     // The first nonempty ordinary source uses this same public prefix and its fixed step
     // selection. Actual send controls have their own necessary call delta/measurement below.
     const ordinaryControls = this.requestControls.ordinary(logged)
-    const ordinary = fixMeterSource(ordinaryControls, logged, mapping)
+    const ordinary = this.intake.fixContextControls(ordinaryControls, logged)
     const ordinaryOverrides = createRequestControlOverrides(ordinary)
     const ordinaryNative = nativeRequestControls(captureMeterControls(ordinary))
     const overrides = createRequestControlOverrides(fixedLogged)

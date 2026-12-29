@@ -2,7 +2,7 @@
 
 本程序为所有生成模型提供同一个 DeepSeek V4.1 内部长度基准。调用方不指定 provider 或 model。JSONL 继续使用既有 Responses 内容词汇，但程序直接构造官方内部 `Conversation`／`InputMessage`，再用官方 encoding 和固定 tokenizer 计算 token 数，不经过 API 请求转换器。输入不是用于发送模型请求的完整 API 参数；不写业务请求记录或 session 事实，仅保留下述有明确边界的进程内纯编码缓存。
 
-当前实现文本、明文 reasoning、function call/result、function 工具声明、固定 DeepSeek 图片视觉计量、完整编码比较与来源覆盖，以及独立的 BLAKE3 段 hash。完整上下文计量包含 DeepSeek 的模板包装、工具提示和生成前缀；内容范围结果只保留传入消息及其包装，不等于逐条长度之和。TypeScript 提供 `countRequest()`／`countPrefix()`／`countRange()`／`countOutput()`／`hash()`／`inspect()` 和共用的单进程 JSONL 通信，见[计量调用与证据合同](../../docs/current/implementation/measurement.md)。范围计量已接入未压缩历史原文位置。DSH 文件引用在 TypeScript 入口通过绑定的 `ctx.llm.fileRequestText()` 转成普通文本，Rust 无需读取或解析附件；独立 ContextMeter 使用文件输入时须提供同样的解析函数。
+当前实现文本、明文 reasoning、function call/result、function 工具声明、固定 DeepSeek 图片视觉计量、完整编码比较与来源覆盖，以及独立的 BLAKE3 段 hash。完整上下文计量包含 DeepSeek 的模板包装、工具提示和生成前缀；内容范围结果只保留传入消息及其包装，不等于逐条长度之和。TypeScript 提供 `countRequest()`／`countPrefix()`／`countRange()`／`countOutput()`／`sourceWindows()`／`hash()`／`inspect()` 和共用的单进程 JSONL 通信，见[计量调用与证据合同](../../docs/current/implementation/measurement.md)。范围计量已接入未压缩历史原文位置。DSH 文件引用在 TypeScript 入口通过绑定的 `ctx.llm.fileRequestText()` 转成普通文本，Rust 无需读取或解析附件；独立 ContextMeter 使用文件输入时须提供同样的解析函数。
 
 ## 运行和 JSONL
 
@@ -27,6 +27,8 @@ JSONL
 ```
 
 配置只有 `--version` 或 `--tokenizer PATH`，不能混用；路径必须显式提供。启动读取文件并与编译时嵌入的基准字节完整比较，通过后只加载一次 tokenizer。文件缺失、损坏或不是已固定的版本时失败，没有自动下载、模型识别或默认路径。
+
+摘要定位请求 `{"op":"source","text":"hello","split":true}` 返回 `{"units":[[5,["hello"]]]}`。每段给出含原空白的 UTF-16 长度和去掉两端空白后的定位摘录。长段取首尾各至多 8 token，短段只返回一次。`split: false` 只提取定位信息，保留整段为一个单元。
 
 每行必须是完整 JSON 对象，一行表示一次独立计算。计量成功后立即向 stdout 写一行 `{"tokens":非负整数}`，hash 成功后写一行 `{"hash":"64位小写十六进制"}`，均立即 flush，不等待 stdin 关闭，不累计之前的行。EOF 正常退出。
 

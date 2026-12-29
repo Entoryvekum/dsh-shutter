@@ -65,7 +65,13 @@ export async function decisionEconomicFixture(options: Parameters<typeof decisio
       parts: [{ payload: 'fixed actual decision instruction' }], cacheInput: { referenceStatus: 'none', referenceInputHash: null, sharedPrefixTokens: 0, estimationRule: 'ideal-prefix-v1' } })
     const end = finishMaintenanceCall(f.db, { startActivityId: call.startActivityId, endKind: 'complete', pullObserved: true,
       response: prepareMaintenanceResponse({ streamOutcome: { finish: { kind: 'stop' } }, assembledResponse: [{ type: 'text', text: 'selected actual response '.repeat(4000) }], replayMessage: null, retainedToolCalls: null }) }).acceptance
-    const choices: DecisionChoice[] = targets.map(target => ({ blockNumber: target.blockNumber, hash: String(f.db.prepare('SELECT hash FROM blocks WHERE number=?').get(target.blockNumber)!.hash), targetRepresentation: 'hidden', retentionLevel: null }))
+    const choices: DecisionChoice[] = targets.map(({ blockNumber }) => {
+      const block = f.db.prepare('SELECT hash,representation FROM blocks WHERE number=?').get(blockNumber)!
+      const identity = { blockNumber, hash: String(block.hash) }
+      return block.representation === 'raw'
+        ? { ...identity, targetRepresentation: 'reduced', retentionLevel: 2 }
+        : { ...identity, targetRepresentation: 'hidden', retentionLevel: null }
+    })
     function read(changed: readonly DecisionChoice[] = choices, liveReferences: readonly DecisionLiveReference[] = [], planInputTokens = 50) {
       return transaction(f.db, false, () => {
         const source = readDecisionTaskSource(f.db, { taskStartActivityId: started.taskStartActivityId, callEndActivityId: end.endActivityId, choices: changed })

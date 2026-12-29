@@ -15,17 +15,13 @@ function splitOnce(text, marker) {
 
 const [decisionPrefix, decisionSuffix] = splitOnce(
   await authored('decision'),
-  '${JSON.stringify(targets.map(target => ({ id: target.number, hash: target.hash.slice(0, 8), representation: target.representation, rating: target.input.rating })))}',
+  '${JSON.stringify(targets.map(target => ({ id: target.number, hash: target.hash.slice(0, 8), representation: target.representation })))}',
 )
-const batch = await authored('batch')
-const boundary = '# Reasoning Limit'
-const [batchInstructions, limit] = splitOnce(batch, boundary)
 const constants = {
   shutterSystemPrompt: await authored('system'),
   decisionPrefix,
   decisionSuffix,
-  batchInstructions,
-  reasoningLimit: boundary + limit,
+  preparationTemplate: await authored('batch'),
 }
 const output = new URL('../src/authored-prompts.ts', import.meta.url)
 const source = Object.entries(constants)

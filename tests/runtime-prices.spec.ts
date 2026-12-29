@@ -21,6 +21,14 @@ describe('current complete runtime price configuration', () => {
     expect(specific).not.toHaveProperty('activityId')
   })
 
+  it('preserves optional correction, validates positive finite values and keeps provider override complete', () => {
+    const prices = validateRuntimePrices({models:{m:{...rule(1),tokenCorrection:1.35}},providers:{p:{m:rule(2)}}})
+    expect(readRuntimePrice(prices,{provider:'other',model:'m'})?.tokenCorrection).toBe(1.35)
+    expect(readRuntimePrice(prices,{provider:'p',model:'m'})).not.toHaveProperty('tokenCorrection')
+    for(const tokenCorrection of [0,-1,-0,NaN,Infinity,'2',null,undefined])
+      expect(()=>validateRuntimePrices({models:{m:{...rule(1),tokenCorrection}}})).toThrow()
+  })
+
   it('does not treat Object.prototype names as implicit routes but permits explicitly configured own names', () => {
     const prices = validateRuntimePrices({ models: { m: rule(1) }, providers: { p: { m: rule(2) } } })
     for (const model of ['toString', 'constructor', '__proto__']) expect(readRuntimePrice(prices, { provider: 'p', model })).toBeUndefined()

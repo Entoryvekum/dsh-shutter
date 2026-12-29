@@ -53,7 +53,7 @@ function textResponse(): StreamChunk[] {
 }
 
 describe('deterministic boundaries at real SDK request positions', () => {
-  it.each([3_999, 4_000, 4_001, 18_000])('seals strictly above 4000 original tokens at the first legal request (%s)', async tokens => {
+  it.each([4_001, 5_999, 6_000, 6_001, 18_000])('seals strictly above 6000 original tokens at the first legal request (%s)', async tokens => {
     const f = await lifecycleFixture(`block-boundary-${tokens}`), original = await sizedInput(tokens)
     const calls: number[] = [], requestCuts: { rawEnd: number; present: boolean }[] = []
     try {
@@ -63,7 +63,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
         if (attempt < 3) yield { type: 'finish', reason: { kind: 'error', failure: { code: 'network', message: `real SDK failed attempt ${attempt}` } } }
         else for (const chunk of textResponse()) yield chunk
       })
-      f.ctx.on('agent/request-error', async (_event, _next) => ({ kind: 'retry' }))
+      f.ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
       f.ctx.on('agent/request', ({ agent }, next) => {
         requestCuts.push({ rawEnd: agent.session.seq, present: f.events.some(event => event.type === 'user/message' && event.data.id === original.id) }); return next()
       }, { prepend: true })
@@ -78,12 +78,12 @@ describe('deterministic boundaries at real SDK request positions', () => {
       expect(prefix.filter(event => event.type === 'step/start')).toHaveLength(1)
       expect(prefix.filter(event => event.type === 'assistant/attempt')).toHaveLength(2)
       expect(prefix.filter(event => event.type === 'user/message' && event.data.id === original.id)).toHaveLength(1)
-      expect(overview.statistics.sealedBlocks).toBe(tokens > 4_000 ? 1 : 0)
-      expect(page).toHaveLength(tokens > 4_000 ? 2 : 1)
-      expect(markers.map(tag => [tag.kind, tag.number])).toEqual(tokens > 4_000
+      expect(overview.statistics.sealedBlocks).toBe(tokens > 6_000 ? 1 : 0)
+      expect(page).toHaveLength(tokens > 6_000 ? 2 : 1)
+      expect(markers.map(tag => [tag.kind, tag.number])).toEqual(tokens > 6_000
         ? [['shutter-block-start', 1], ['shutter-block-end', 1], ['shutter-block-start', 2]] : [['shutter-block-start', 1]])
       expect(page[0]!.representation).toBe('raw'); expect(page[0]!.rating).toBeNull()
-      if (tokens > 4_000) {
+      if (tokens > 6_000) {
         const sealed = page[0]!
         expect(sealed.protection.latestUserInputActivityId).not.toBeNull()
         expect(sealed.sample!.activityId).toBe(sealed.volumeMeasurementActivityId)
@@ -125,7 +125,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
         } else for (const chunk of textResponse()) yield chunk
       })
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId(`boundary-tools-${reasoning}`), agentOptions: route })
-      const original = await sizedInput(5_000)
+      const original = await sizedInput(7_000)
       agent.followup(original); await entered.promise
       const assistant = f.events.find(event => event.type === 'assistant/message')
       if (assistant?.type !== 'assistant/message') throw new Error('Actual SDK tool source is absent')
@@ -133,7 +133,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
       // Standard SDK waits for tool results before its next request; it does not run a
       // request just to exercise the reasoning-only early boundary in this component proof.
       expect(canSealMessages([assistant.data.message])).toBe(reasoning)
-      expect(await result(oracle.countRange([original, assistant.data.message]))).toBeGreaterThan(4_000)
+      expect(await result(oracle.countRange([original, assistant.data.message]))).toBeGreaterThan(6_000)
       const open = (await blocks(f, agent))[0]!
       expect([...open.protection.openToolCallIds].sort()).toEqual(['a', 'b'])
       expect(open.sealActivityId).toBeNull(); expect(f.events.filter(event => event.type === 'tool/result')).toEqual([])
@@ -151,8 +151,8 @@ describe('deterministic boundaries at real SDK request positions', () => {
     let gap: SessionEvent | undefined
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('boundary-gap'), agentOptions: route })
-      agent.followup(await sizedInput(5_000)); await agent.whenIdle()
-      const gapMessage = await sizedInput(5_000)
+      agent.followup(await sizedInput(7_000)); await agent.whenIdle()
+      const gapMessage = await sizedInput(7_000)
       f.ctx.on('session/event', (session, event) => {
         const tag = event.type === 'user/message' ? readBlockTag(event.data) : undefined
         if (session === agent.session && tag?.kind === 'shutter-block-start' && tag.number === 2 && gap === undefined) {
@@ -189,7 +189,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
     let late: SessionEvent | undefined
     let stop: (() => void) | undefined
     try {
-      handle.agent.followup(await sizedInput(5_000)); await handle.agent.whenIdle()
+      handle.agent.followup(await sizedInput(7_000)); await handle.agent.whenIdle()
       await f.ctx.shutter.readOverview(handle.agent.id)
       stop = f.ctx.on('session/event', (session, event) => {
         if (session !== handle.agent.session || event.type !== 'user/message' || readBlockTag(event.data)?.kind !== 'shutter-block-end') return
@@ -231,7 +231,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
     test.onTestFinished(cleanup)
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('boundary-cancel'), agentOptions: route })
-      agent.followup(await sizedInput(5_000)); await agent.whenIdle()
+      agent.followup(await sizedInput(7_000)); await agent.whenIdle()
       stop = sql.watch({ beforeSend(command, worker) {
         workers.add(worker)
         if (command.kind === 'seal-block') {
@@ -263,7 +263,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
     try {
       const handle = await f.ctx.agents.create({ sessionId: SessionId(`boundary-reopen-${position}`), agentOptions: route })
       const { agent } = handle
-      agent.followup(await sizedInput(5_000)); await agent.whenIdle()
+      agent.followup(await sizedInput(7_000)); await agent.whenIdle()
       let canceled = false
       const cancel = () => { if (!canceled) { canceled = true; agent.cancel({ kind: 'user' }) } }
       const stopEvent = f.ctx.on('session/event', (session, event) => {
@@ -292,7 +292,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
     const f = await lifecycleFixture('block-fork-boundaries')
     try {
       const { agent } = await f.ctx.agents.create({ sessionId: SessionId('boundary-parent'), agentOptions: route })
-      const original = await sizedInput(5_000)
+      const original = await sizedInput(7_000)
       agent.followup(original); await agent.whenIdle()
       const source = (await lifecyclePrefix(f, agent)).find(event => event.type === 'user/message' && event.data.id === original.id)!
       agent.followup(input('complete actual parent closure')); await agent.whenIdle()

@@ -41,7 +41,7 @@ describe('maintenance response over the original public SDK vocabulary', () => {
         f.assembler.push({ time: 1, chunk: step.value })
       }
       const result = f.assembler.finish(mode === 'ordinary' ? { kind: 'complete' }
-        : { kind: 'cancelled', error: new Error('actual caller cancelled') })
+        : { kind: 'cancelled', error: new Error('actual caller cancelled') }, true)
       const cold = readMaintenanceResponse(JSON.parse(canonicalJson(result.response)))
       expect(cold.assembledResponse).toEqual([{ type: 'text', text: 'real ordinary output' }])
       expect(cold.streamOutcome.usage).toEqual(mode === 'ordinary' && usage.type === 'usage' ? usage.usage : undefined)
@@ -65,7 +65,7 @@ describe('maintenance response over the original public SDK vocabulary', () => {
         canonicalJson(chunk)
         f.assembler.push({ time: 0, chunk })
       }
-      const result = f.assembler.finish({ kind: 'complete' })
+      const result = f.assembler.finish({ kind: 'complete' }, true)
       const cold = readMaintenanceResponse(JSON.parse(canonicalJson(result.response)))
       expect(result.endKind).toBe('complete')
       expect(cold.assembledResponse).toEqual([{ type: 'text', text: 'real ordinary output' }])

@@ -36,7 +36,7 @@ it('catches up in seal order after a silenced decision and resumes only the fail
     for (const [marker, size] of [
       ['FIRST', 66000],
       ['SECOND', 65000],
-      ['TAIL', 5000],
+      ['TAIL', 7000],
     ] as const) {
       await f.generate(marker + ' apple'.repeat(size))
       await f.generate('seal ' + marker)

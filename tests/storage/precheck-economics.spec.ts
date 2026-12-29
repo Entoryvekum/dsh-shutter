@@ -107,7 +107,7 @@ describe('real fixed precheck economic capture and shared final composition',()=
 
   it('shares final subset H/J/K/B/quality without fake callEnd, then force authorizes genuine unknown K only at real task completion',async()=>{
     const f=await fixture(),source=capturePrecheckEconomics(f.db,input(f)),value=evaluatePrecheckEconomics(source,reading(source))
-    const task=f.task(),choices=task.choices.map(choice=>({...choice,targetRepresentation:'reduced' as const,retentionLevel:1 as const})),final=task.read(choices,[],50)
+    const task=f.task(),choices=task.choices.map(choice=>({...choice,targetRepresentation:'reduced' as const,retentionLevel:2 as const})),final=task.read(choices,[],50)
     const counterpart={...source,basisActivityId:final.basisActivityId,context:final.task.context,targets:final.task.targets.map(target=>({interval:target.interval,targetRepresentation:'reduced' as const})),
       tier:final.tier,cache:final.cache,quality:final.quality,waiting:readSelectedWaitingAmounts(final.waiting),inputs:final.inputs}
     const finalValue=evaluatePrecheckEconomics(counterpart,reading(counterpart))

@@ -85,12 +85,19 @@ async function* foreground(
   yield* modelText('acknowledged')
 }
 
-async function* hide(request: GenerateOptions) {
+async function* reduceBlocks(request: GenerateOptions) {
   const text = maintenanceTask(request)!.instruction
   const targets: { id: number; hash: string }[] = JSON.parse(
     text.split('Targets (locate each block by its number and hash):\n')[1]!,
   )
-  yield* decisionJsonChunks(targets.map(({ id, hash }) => ({ id, hash, representation: 'hidden' })))
+  yield* decisionJsonChunks(
+    targets.map(({ id, hash }) => ({
+      id,
+      hash,
+      representation: 'reduced',
+      rating: { retentionLevel: 4 as const },
+    })),
+  )
 }
 
 type Seen = {
@@ -136,7 +143,7 @@ function script(f: Host, action: HostAction, index: number, seen: Seen) {
       return
     }
     if (action === 'decision-error') throw new LlmError('Decision refused', 'AUTH')
-    return hide(request)
+    return reduceBlocks(request)
   })
   return f.ctx.on('shutter/maintenance-error', async (request) => {
     seen.errors.push(request.reference === null ? request.stage : request.reference.kind)
@@ -204,7 +211,7 @@ async function execute(
     case 'fork':
       return branch(f, index, history)
     case 'seal':
-      await f.generate(marker(state.hidden + 1) + ' ' + '7 '.repeat(2450))
+      await f.generate(marker(state.compressed + 1) + ' ' + '7 '.repeat(3450))
       await f.generate('move the protected input')
       await f.generate('leave the sealed block')
       break
@@ -218,25 +225,25 @@ async function audit(f: Host, state: Expected, history: readonly SessionEvent[])
   const current = await lifecyclePrefix(f, f.agent)
   expect(current.slice(0, history.length)).toEqual(history)
   expect(current.filter((e) => e.type === 'tool/result')).toHaveLength(state.tools)
-  const numbers = Array.from({ length: state.hidden }, (_, i) => i + 1)
+  const numbers = Array.from({ length: state.compressed }, (_, i) => i + 1)
   expect(current.flatMap((e) => readShutterReplacement(e)?.marker.number ?? [])).toEqual(numbers)
   expect(f.agent.model.current()?.model).toBe(state.route)
   const footer = f.ctx.shutterUI.snapshot().footers.find((row) => row.owner === f.agent.id)
   expect(footer?.retryActive === true).toBe(state.intent === 'recover')
   const view = await f.overview()
   expect(view.maintenance.mode).toBe(silent(state) ? 'silenced' : 'normal')
-  expect(view.statistics.completedCompressions).toBe(state.hidden)
+  expect(view.statistics.completedCompressions).toBe(state.compressed)
   expect(view.provider.purposes.foreground.knownSubtotal).toBe(state.foreground * (13 + 2 * 5))
   const calls = view.counts.filter((row) => row.purpose === 'foreground')
   expect(calls.reduce((sum, row) => sum + row.calls, 0)).toBe(state.foreground)
   for (const row of calls) expect(row).toMatchObject({ openCalls: 0, unassociatedSettlements: 0 })
   const blocks = (await f.blocks()).filter((b) => b.sealActivityId !== null)
   expect(blocks.map((b) => b.representation)).toEqual([
-    ...numbers.map(() => 'hidden'),
+    ...numbers.map(() => 'reduced'),
     ...(state.block === 'none' ? [] : ['raw']),
   ])
   expect(blocks.filter((b) => b.summary !== null)).toHaveLength(
-    state.hidden + Number(state.block === 'prepared'),
+    state.compressed + Number(state.block === 'prepared'),
   )
   const db = await maintenanceReadDatabase(f)
   try {
@@ -321,7 +328,7 @@ async function run(seed: number, actions: HostAction[], required: Crossing[] = [
       for (const call of seen.calls) {
         expect(call.model).toBe(action === 'fork' ? forkCut(history).model : state.route)
         if (call.kind === 'foreground')
-          expect(call.markers).toEqual(next.block === 'none' ? [] : [next.hidden + 1])
+          expect(call.markers).toEqual(next.block === 'none' ? [] : [next.compressed + 1])
       }
       if (action === 'tool') expect(seen.calls.at(-1)!.hasToolResult).toBe(true)
       const current = await audit(f, next, history)

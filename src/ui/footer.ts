@@ -19,7 +19,7 @@ import {
   useDismissOnOutsidePointer,
   writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { UIFooterView } from './view.js'
+import { formatDecisionThreshold, type UIFooterView } from './view.js'
 import { ShutterIcon } from './icon.js'
 import { waitForExecution } from '../runtime/execution.js'
 
@@ -378,12 +378,32 @@ function footerStatistics(footer: UIFooterView) {
     ['已摘要块数', 'processed'],
     ['reduced', 'reduced'],
     ['minimal', 'minimal'],
-    ['已隐藏', 'hidden'],
+    ['hidden', 'hidden'],
     ['压缩次数', 'compressions'],
   ] as const
   return h(
     'dl',
     { className: 'shutter-footer-details' },
+    h(
+      'dt',
+      { title: '最近一次请求检查或压缩完成时的本地计量，已按当时的模型配置修正。' },
+      '本地上下文',
+    ),
+    h(
+      'dd',
+      { 'data-shutter-stat': 'contextTokens' },
+      footer.contextTokens === undefined ? '—' : footer.contextTokens.toLocaleString() + ' tokens',
+    ),
+    h(
+      'dt',
+      { title: '最近一次自动决策检查。严格超过 100% 才满足经济条件，实际压缩还要复核模型选择。' },
+      '压缩阈值已用',
+    ),
+    h(
+      'dd',
+      { 'data-shutter-stat': 'decisionThreshold' },
+      formatDecisionThreshold(footer.comparison),
+    ),
     ...fields.map(([name, field]) =>
       h(
         Fragment,

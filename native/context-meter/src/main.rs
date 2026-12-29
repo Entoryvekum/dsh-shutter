@@ -14,6 +14,7 @@ use tokenizers::Tokenizer;
 mod content;
 mod hash;
 mod inspection;
+mod units;
 
 type MeterError = Box<dyn Error + Send + Sync>;
 const TOKENIZER_BYTES: &[u8] = include_bytes!("../data/deepseek-v41-tokenizer.json");
@@ -59,6 +60,7 @@ fn reply(
             let result = inspection::inspect(input, encoding, tokenizer, cache)?;
             return Ok(serde_json::to_string(&result)?);
         }
+        Some("source") => return units::read(&input, tokenizer),
         Some("output") => {
             content::fields(&input, &["op", "text"])?;
             let text = input["text"].as_str().ok_or("output requires text")?;

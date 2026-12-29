@@ -646,7 +646,7 @@ describe('real DSH foreground source ownership and resource drain', () => {
           yield { type: 'finish', reason: { kind: 'stop' } }
         }
       }
-      f.ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+      f.ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
       f.ctx.on('agent/assistant-stream', ({ frame }) => { if (frame.type === 'start') frames.push(frame.attemptId) })
       await f.generate()
       const accepted = await Promise.all(f.sources.map(completed))

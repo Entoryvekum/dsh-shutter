@@ -37,7 +37,8 @@ async function fixture(mode: 'linked' | 'unassociated' | 'late-period' = 'linked
     target.prepare('INSERT INTO activities VALUES (?,?,?)').run(id, actual.kind!, actual.resultOfActivityId!)
     const table = actual.kind === 'local-measurement' ? 'local_measurements' : 'provider_measurements'
     const row: Record<string, SQLOutputValue> = { ...f.db.prepare(`SELECT * FROM ${table} WHERE activityId=?`).get(id)!, ...override }
-    const keys = Object.keys(row)
+    // table_info excludes generated columns. Recompute them from the copied source.
+    const keys = target.prepare(`PRAGMA table_info(${table})`).all().map(column => String(column.name))
     target.prepare(`INSERT INTO ${table}(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(key => row[key]!))
   }
   return { ...f, source, target, install, async close() { f.db.close(); target.close(); await rm(directory, { recursive: true, force: true }) } }

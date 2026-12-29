@@ -48,6 +48,37 @@ describe('whole-context quality contribution', () => {
     expect(result.contribution.amount).toBeCloseTo(bill * 1.5)
   })
 
+  it('uses individually rounded corrected current and baseline lengths for the curve and growth', () => {
+    const input = quality({ current: current({ inputTokens: 320000, tokenCorrection: 2 }),
+      baseline: baseline({ inputTokens: 768000, tokenCorrection: 0.5 }) })
+    const result = readQualityContribution(input, knownAmount(100))
+    expect(result.contextTokens).toBe(640000)
+    expect(result.relativeSuccess).toBeCloseTo(0.4096)
+    expect(result.contribution.amount).toBeCloseTo(795)
+    expect(input.current!.inputTokens).toBe(320000)
+    expect(input.baseline!.inputTokens).toBe(768000)
+    const flat = quality({ current: current({ inputTokens: 400000, tokenCorrection: 1.6 }),
+      baseline: baseline({ inputTokens: 640000 }), groups: null })
+    expect(readQualityContribution(flat, unknownAmount(0)).contribution.amount).toBe(0)
+  })
+
+  it('rounds once before checking the endpoint', () => {
+    const below = current({ inputTokens: 1791998, tokenCorrection: 0.5 })
+    expect(readQualityContribution(quality({ current: below }), knownAmount(0)).exhausted).toBe(false)
+    const endpoint = current({ inputTokens: 1791999, tokenCorrection: 0.5 })
+    expect(readQualityContribution(quality({ current: endpoint, firstExhaustion: endpoint }), knownAmount(0))).toMatchObject({contextTokens:896000,exhausted:true})
+  })
+
+  it('applies correction before the hard endpoint and preserves the accepted source after correction changes', () => {
+    const first = current({ activityId: activityId(95), dependsOnActivityId: activityId(85),
+      basisActivityId: activityBasis(85), inputTokens: 448000, tokenCorrection: 2 })
+    const input = quality({ firstExhaustion: first, current: current({ inputTokens: 896000, tokenCorrection: 0.5 }) })
+    expect(readQualityContribution(input, knownAmount(0))).toMatchObject({ contextTokens: 448000,
+      exhausted: true, exhaustedContextTokens: 896000, exhaustedMeasurementActivityId: 95 })
+    expect(() => readQualityContribution(quality({ current: first }), knownAmount(0))).toThrow('missing its indexed')
+    expect(() => readQualityContribution(quality({ firstExhaustion: current({ inputTokens: 896000, tokenCorrection: 0.5 }) }), knownAmount(0))).toThrow('below the hard endpoint')
+  })
+
   it('returns known zero at g=0 or zero growth without requesting irrelevant A or K', () => {
     const plateau = quality({ baseline: baseline({ inputTokens: 100_000 }), current: current({ inputTokens: 200_000 }), groups: null })
     expect(readQualityContribution(plateau, unknownAmount(0))).toMatchObject({ contribution: { status: 'known', amount: 0 }, foregroundCost: null, reason: null })

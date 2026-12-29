@@ -6,6 +6,8 @@
 
 ## 1. 三种顺序和依赖
 
+价格采用保存可选的 `tokenCorrection`。上下文测量的 `contextTokenCorrection` 是 SQLite 从控制差异生成的存储列，供高频读取使用，不能单独写入。接受质量测量时由经济模块判断是否耗尽，同一事务在首次耗尽时向 `quality_measurement_references` 写入该测量的唯一引用。裁剪与 Fork 按保留的测量重新生成引用。SQL 只约束来源和唯一性，窗口、计龄、摘要和耗尽门槛由相应业务模块定义。本次格式变更不提供旧库迁移。
+
 raw seq 从0递增，rawEnd 是独占尾 C；activityId 是单库事实接受顺序 A，不能代替原文位置。basis 是计算采用的事实切点，dependsOn 是已有真实父引用；二者不要求同一个值。fork 可留下合法编号空洞，新 A 仍大于来源 S。
 
 activities.kind 是封闭枚举。真实调用/任务 end 的 resultOf 指其真实 start；测量、采用、receipt 和业务完成各自证明自己的工作，不能用“检查完成”、阶段号、版本计数器或持久 running 替代。m 计量和 a 采用即使同事务也分配不同活动。

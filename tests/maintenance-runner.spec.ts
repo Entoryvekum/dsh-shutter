@@ -8,8 +8,8 @@ import { MaintenanceRunner } from '../src/maintenance/maintenance-runner.js'
 import { MaintenanceTaskFailure } from '../src/maintenance/maintenance-task-failure.js'
 import { MaintenanceTaskStopped } from '../src/maintenance/maintenance-task-stop.js'
 import { maintenanceCallFixture } from './maintenance-call-fixture.js'
-import { readPreparationHints } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { readPreparationHints, requestedBlocks } from './preparation-hints.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 import { createBlockStart, createBlockEnd, readBlockTag } from '../src/source/block-tag.js'
 import { assembleFixedOriginalHistoryInput } from '../src/source/session-source-assembly.js'
 import { measureFixedOriginalHistory } from '../src/measurement/fixed-original-history.js'
@@ -24,7 +24,7 @@ function records(request: GenerateOptions) {
   const instruction = request.messages.findLast(message => message.role === 'user' && message.content.some(part => part.type === 'text' && part.text.includes('The following JSON array lists the target blocks')))
   if (instruction === undefined) throw new Error('Actual summary request lost its real protocol/source index')
   return readPreparationHints(instruction.content.filter(part => part.type === 'text').map(part => part.text).join('')).flatMap(target =>
-    auditFixture(target.id, target.hash, `Actual detail for block ${target.id}`, `Actual memory for block ${target.id}`, 0, target.source_units))
+    summaryRecords(target.id, target.hash, `Actual detail for block ${target.id}`, `Actual memory for block ${target.id}`, 0, target.source_units))
 }
 function text(value: unknown, finish: 'stop' | 'max-tokens' = 'stop'): StreamChunk[] {
   return [{ type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ records: value }) } },
@@ -149,11 +149,11 @@ describe('actual complete summary collection', () => {
     const adapter = vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
       requests.push(request)
       const full = records(request)
-      if (requests.length === 1) yield* text(full.filter(record => record.type !== 'minimal'), finish)
+      if (requests.length === 1) yield* text(full.filter(record => record.kind !== 'minimal'), finish)
       else {
         expect(count(f, 'summary_results')).toBe(0)
         expect(f.sql(db => db.prepare('SELECT status FROM summary_validation_targets').get()!.status)).toBe('partial')
-        yield* text(full.filter(record => record.type === 'minimal'))
+        yield* text(full.filter(record => record.kind === 'minimal'))
       }
     })
     try {
@@ -172,13 +172,13 @@ describe('actual complete summary collection', () => {
     } finally { adapter.mockRestore(); await f.dispose() }
   })
 
-  it('stops when a second truncated reply repeats the same usable fragments', async () => {
+  it('stops when a second truncated reply repeats the same usable entries', async () => {
     const f=await maintenanceCallFixture(fixtureDirectory)
     let count=0
     const adapter=vi.spyOn(f.adapter,'stream').mockImplementation(async function*(request){
       const full=records(request)
       count++
-      yield* count<=2 ? text(full.filter(r=>r.type!=='minimal'),'max-tokens') : text(full)
+      yield* count<=2 ? text(full.filter(r=>r.kind!=='minimal'),'max-tokens') : text(full)
     })
     try{
       await expect(run(f)).rejects.toMatchObject({cause:{failure:{code:'MAX_TOKENS'}}})
@@ -202,21 +202,18 @@ describe('actual complete summary collection', () => {
     } finally { adapter.mockRestore(); await f.dispose() }
   })
 
-  it('keeps anchor and repeated-check diagnostics observable without making another paid model call',async()=>{
+  it('keeps source ID diagnostics observable without making another paid model call',async()=>{
     const f=await maintenanceCallFixture(fixtureDirectory)
     const adapter=vi.spyOn(f.adapter,'stream').mockImplementation(async function*(request){
-      const audit=records(request),inventory=audit.find(record=>record.type==='inventory')!,reduced=audit.find(record=>record.type==='reduced')!
-      inventory.entries=[{id:'1.1',anchor:'x'.repeat(33),text:'First preserved fact'},{id:'1.2',anchor:'wrong source',text:'Second preserved fact'},
-        {check_source:1,changes:[]},{check_source:1,changes:[]}]
-      reduced.paragraphs=[['1.1','1.2']]
+      const audit=records(request), reduced=audit.find(record=>record.kind==='reduced')!
+      reduced.entries=[{source:'1.1',text:'First preserved fact'},{source:'1.1',text:'Second preserved fact'}]
       yield*text(audit)
     })
     try{
       await run(f);expect(adapter).toHaveBeenCalledTimes(1)
       const detail=await f.binding.store.readCallDetails({kind:'summary-task',taskStartActivityId:f.task.taskStartActivityId})
       const diagnostic=JSON.stringify(detail.calls[0]!.validations[0]!.diagnostic)
-      expect(diagnostic).toContain('32 characters');expect(diagnostic).toContain('Repeated source check')
-      expect(diagnostic).toContain('assigned source');expect(diagnostic).toContain('1.1')
+      expect(diagnostic).toContain('repeated, foreign or unordered source IDs')
       expect(detail.calls[0]!.providerBill.status).toBe('known');expect(count(f,'summary_results')).toBe(1)
     }finally{adapter.mockRestore();await f.dispose()}
   })
@@ -227,13 +224,13 @@ describe('actual complete summary collection', () => {
     const adapter = vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
       requests.push(request)
       if (requests.length === 1) {
-        yield text(records(request).filter(record => record.type !== 'minimal'))[0]!
+        yield text(records(request).filter(record => record.kind !== 'minimal'))[0]!
         yield { type: 'block-end', index: 1, block: { type: 'tool-call', id: ToolCallId('summary-model-tool'), name: 'summary_forbidden_tool', arguments: '{}' } }
         yield text([])[1]!
         yield { type: 'finish', reason: { kind: 'tool-calls' } }
       } else {
         expect(request.messages.filter(message => message.role === 'tool')).toMatchObject([{ toolCallId: 'summary-model-tool', isError: true }])
-        yield* text(records(request).filter(record => record.type === 'minimal'))
+        yield* text(records(request).filter(record => record.kind === 'minimal'))
       }
     })
     try {
@@ -286,7 +283,7 @@ describe('actual complete summary collection', () => {
       requests.push(request)
       const full = records(request)
       if (requests.length <= 2) { yield* text(full).slice(0, -1); throw new LlmError('Actual paid retry', budget === 'always' ? 'AUTH' : 'RATE_LIMIT', { providerRetryAfterMs: 1 }) }
-      else if (requests.length === 3) yield* text(full.filter(record => record.type === 'minimal'))
+      else if (requests.length === 3) yield* text(full.filter(record => record.kind === 'minimal'))
       else yield* text(full)
     })
     try {
@@ -342,11 +339,11 @@ describe('actual complete summary collection', () => {
     const same = '重复🙂'.repeat(400)
     const adapter = vi.spyOn(f.adapter, 'stream').mockImplementation(async function* (request) {
       requests.push(request)
-      const hints = records(request).filter(record => record.type === 'inventory')
+      const hints = requestedBlocks(request)
       const selected = requests.length === 1 || requests.length === 4 ? 1 : 2
       const hint = hints.find(record => record.id === selected)!
-      const audit = auditFixture(selected, hint.hash, requests.length <= 2 ? same : `Distinct final block ${selected}`, `Final memory ${selected}`, 1,
-        readPreparationHints(request.messages.filter(message => message.role === 'user').flatMap(message => message.content.filter(part => part.type === 'text').map(part => part.text)).join('\n')).find(target => target.id === selected)!.source_units)
+      const audit = summaryRecords(selected, hint.hash, requests.length <= 2 ? same : `Distinct final block ${selected}`, `Final memory ${selected}`, 1,
+        hint.source_units)
       if (requests.length === 3) {
         expect(count(f, 'summary_results')).toBe(0)
         expect(ends(f).at(-1)!.baseCallStartActivityId).toBeNull()

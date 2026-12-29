@@ -41,7 +41,7 @@ describe('real persisted raw/checkpoint/seal worker source chain',()=>{
       const before=await binding.ordered.captureCurrent(()=>binding.store.readBlock({number:blockNumber(1)}))
       expect(before).toMatchObject({startTagSeq:first.seq,endTagSeq:end.seq,sealActivityId:null})
       // A real public persistence checkpoint is outside every SQL transaction/queue action.
-      // History/native and the >4000 producer gate are separate encoding tests; this complete
+      // History/native and the >6000 producer gate are separate encoding tests; this complete
       // deterministic domain reading tests actual source/FK/atomic acceptance only.
       await f.ctx.sessionPersistence.flush()
       const pin=binding.borrowInitializationSource()

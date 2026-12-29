@@ -109,7 +109,7 @@ async function* heldSummary(
 }
 
 it('keeps a short backlog out of recovery even if a failed decision has enough waiting to retry', async () => {
-  const { f, muted } = await silencedDecision(5000)
+  const { f, muted } = await silencedDecision(7000)
   try {
     const before = f.trace.length
     f.setHook(async (_request, kind) => {

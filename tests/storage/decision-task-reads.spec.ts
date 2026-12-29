@@ -20,9 +20,9 @@ const selection = (f: Fixture, patch: Partial<DecisionTaskSelection> = {}): Deci
 function receive(f: Fixture, source: ApplicationSource, target: ApplicationTarget, last: boolean) {
   const nodes = f.session.surface.nodes, first = nodes.indexOf(SessionSeq(target.receipt?.seq ?? target.original[0]!.seq)), end = nodes.indexOf(SessionSeq(target.receipt?.seq ?? target.original.at(-1)!.seq))
   const seqs = nodes.slice(first, end + 1)
-  const message = buildReplacementCarrier({ decisionKey: source.decisionKey, ownerSessionId: f.paths.sessionId, choice: target.choice as Parameters<typeof buildReplacementCarrier>[0]['choice'], text: null })
-  if (first < 0 || end < first || message.role !== 'system') throw new Error('Selected formal hidden carrier is not on the actual surface')
-  const event = f.session.append('system/message', { turn: 1, step: 1, message }, { surfaceOp: { op: 'replace', startSeq: seqs[0]!, endSeq: seqs.at(-1)! }, sourceEventSeqs: seqs })
+  const message = buildReplacementCarrier({ decisionKey: source.decisionKey, ownerSessionId: f.paths.sessionId, choice: target.choice as Parameters<typeof buildReplacementCarrier>[0]['choice'], text: 'reduced' })
+  if (first < 0 || end < first || message.role !== 'user') throw new Error('Selected formal reduced carrier is not on the actual surface')
+  const event = f.session.append('user/message', message, { surfaceOp: { op: 'replace', startSeq: seqs[0]!, endSeq: seqs.at(-1)! }, sourceEventSeqs: seqs })
   return acceptReplacement(f.db, { decisionActivityId: source.decisionActivityId, blockNumber: target.choice.blockNumber, event,
     after: last ? { beforeMeasurementActivityId: source.before!.measurement.activityId, rawEnd: rawCut(event.seq + 1), inputTokens: 80, history: { measurementActivityId: source.before!.measurement.foregroundHistoryMeasurementActivityId } } : null }).acceptance
 }

@@ -10,7 +10,7 @@ import { validatePriceRuleInput } from './price-rule.js'
 export function readPriceRule(database: DatabaseSync, id: ActivityId): PriceRule {
   const row = database
     .prepare(
-      `SELECT price.routeId,price.fixedCost,activity.kind,route.routeId AS actualRouteId FROM price_adoptions AS price
+      `SELECT price.routeId,price.fixedCost,price.tokenCorrection,activity.kind,route.routeId AS actualRouteId FROM price_adoptions AS price
     LEFT JOIN activities AS activity ON activity.activityId=price.activityId ` +
         'LEFT JOIN routes AS route ON route.routeId=price.routeId WHERE price.activityId=?',
     )
@@ -35,6 +35,7 @@ export function readPriceRule(database: DatabaseSync, id: ActivityId): PriceRule
     activityId: id,
     routeId: routeId(integer(row.routeId)),
     fixedCost: amount(row.fixedCost),
+    ...(row.tokenCorrection === null ? {} : { tokenCorrection: amount(row.tokenCorrection) }),
     tiers,
   }
   validatePriceRuleInput(result)
@@ -100,6 +101,7 @@ export function adoptRoutePrice(
     const previous = readPriceRule(database, activityId(integer(last.activityId)))
     if (
       previous.fixedCost === rule.fixedCost &&
+      (previous.tokenCorrection ?? 1) === (rule.tokenCorrection ?? 1) &&
       previous.tiers.length === rule.tiers.length &&
       previous.tiers.every((tier, index) => {
         const next = rule.tiers[index]!
@@ -123,8 +125,8 @@ export function adoptRoutePrice(
     ),
   )
   database
-    .prepare('INSERT INTO price_adoptions VALUES (?,?,?)')
-    .run(id, routeIdentity, rule.fixedCost)
+    .prepare('INSERT INTO price_adoptions VALUES (?,?,?,?)')
+    .run(id, routeIdentity, rule.fixedCost, rule.tokenCorrection ?? null)
   for (const tier of rule.tiers)
     database
       .prepare('INSERT INTO price_tiers VALUES (?,?,?,?,?,?)')

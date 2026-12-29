@@ -617,7 +617,7 @@ export class MaintenanceCallSender implements ActualReferenceOwner {
                 ? execution.failure.cause.failure
                 : execution.failure.cause,
           }
-    const prepared = invocation.assembler.finish(termination)
+    const prepared = invocation.assembler.finish(termination, this.pullObserved)
     if (execution.failure === undefined && prepared.endKind !== 'complete') {
       const error = prepared.response.streamOutcome.error as { message: string; code: string }
       execution.failure = { cause: llm.LlmError.fromFailure(error) }

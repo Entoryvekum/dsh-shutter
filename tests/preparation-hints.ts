@@ -1,5 +1,11 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import type { PreparationSource } from '../src/maintenance/preparation-source.js'
+interface Hint {
+  source: string
+  kind: string
+  tool?: string
+  start_excerpt?: string
+  end_excerpt?: string
+}
 
 /** Pure test reader of the current model-visible JSON hint list. */
 export function readPreparationHints(instruction: string): {
@@ -7,14 +13,32 @@ export function readPreparationHints(instruction: string): {
   hash: string
   start_excerpt: string
   end_excerpt: string
-  source_units: PreparationSource['hint'][]
+  source_units: Hint[]
 }[] {
   return JSON.parse(
     instruction
       .split('The following JSON array lists the target blocks in processing order:\n\n')[1]!
       .split('\n')[0]!
       .replace(/^`|`$/g, ''),
-  )
+  ).map((target: { source_units: (Hint | [string, ...(string | string[])[]])[] }) => ({
+    ...target,
+    source_units: target.source_units.flatMap((group) => {
+      if (!Array.isArray(group)) return [group]
+      const [kind, ...parts] = group
+      const tool = typeof parts[0] === 'string' ? parts[0] : undefined
+      return parts.slice(tool === undefined ? 0 : 1).map((part) => {
+        if (typeof part === 'string' || part.length < 2 || part.length > 3)
+          throw new Error('Malformed summary index')
+        return {
+          kind,
+          ...(tool === undefined ? {} : { tool }),
+          source: part[0]!,
+          start_excerpt: part[1]!,
+          end_excerpt: part.at(-1)!,
+        }
+      })
+    }),
+  }))
 }
 
 export function requestedBlocks(request: GenerateOptions) {

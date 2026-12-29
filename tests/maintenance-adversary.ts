@@ -1,6 +1,6 @@
 import { ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { requestedBlocks } from './preparation-hints.js'
-import { auditFixture } from './preparation-record-fixture.js'
+import { summaryRecords } from './preparation-record-fixture.js'
 
 /** A scripted model reply, with the same public stream shape for preparation and decision. */
 export async function* modelText(
@@ -31,36 +31,26 @@ export async function* duplicateCalls(): AsyncGenerator<StreamChunk> {
  * of the actual validator, continuation selection and task clock. */
 export function summaryPart(
   request: GenerateOptions,
-  part: 'shell' | 'inventory' | 'minimal' | 'rating' | 'empty paragraph',
+  part: 'shell' | 'reduced' | 'minimal' | 'rating' | 'missing source ID',
   text = 'draft',
 ) {
   const targets = requestedBlocks(request)
   if (targets.length !== 1) throw new Error('Expected a single target for this response script')
   const { id, hash, source_units } = targets[0]!
-  const [inventory, reduced, minimal, rating, submit] = auditFixture(
-    id,
-    hash,
-    text,
-    'minimal',
-    0,
-    source_units,
-  )
+  const [reduced, minimal, rating] = summaryRecords(id, hash, text, 'minimal', 0, source_units)
   switch (part) {
     case 'shell':
-      return modelText(
-        JSON.stringify({ records: [{ type: 'inventory', id, hash: hash.slice(0, 8) }] }),
-        'max-tokens',
-      )
-    case 'inventory':
-      return modelText(JSON.stringify({ records: [inventory] }), 'max-tokens')
+      return modelText(JSON.stringify({ records: [{ kind: 'reduced', block: id }] }), 'max-tokens')
+    case 'reduced':
+      return modelText(JSON.stringify({ records: [reduced] }), 'max-tokens')
     case 'minimal':
       return modelText(JSON.stringify({ records: [minimal] }), 'max-tokens')
     case 'rating':
-      return modelText(JSON.stringify({ records: [reduced, rating, submit] }))
-    case 'empty paragraph':
+      return modelText(JSON.stringify({ records: [rating] }))
+    case 'missing source ID':
       return modelText(
         JSON.stringify({
-          records: [inventory, { ...reduced, paragraphs: [''] }, minimal, rating, submit],
+          records: [{ ...reduced, entries: [{ source: '', text }] }, minimal, rating],
         }),
       )
   }

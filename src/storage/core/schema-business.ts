@@ -251,7 +251,8 @@ table(
   'price_adoptions',
   `
     activityId INTEGER PRIMARY KEY ${activity}, routeId INTEGER NOT NULL ${route},
-    fixedCost REAL NOT NULL CHECK(${amount('fixedCost')} AND fixedCost>=0), UNIQUE(activityId,routeId)`,
+    fixedCost REAL NOT NULL CHECK(${amount('fixedCost')} AND fixedCost>=0),
+    tokenCorrection REAL CHECK(tokenCorrection IS NULL OR (${amount('tokenCorrection')} AND tokenCorrection>0)), UNIQUE(activityId,routeId)`,
 )
 table(
   'price_tiers',
@@ -291,6 +292,8 @@ table(
     foregroundHistoryMeasurementActivityId INTEGER ${history}, baselineMeasurementActivityId INTEGER ${measurement},` +
     `
     decisionTaskStartActivityId INTEGER REFERENCES decision_tasks(startActivityId),
+    contextTokenCorrection REAL GENERATED ALWAYS AS
+      (json_extract(json_extract(controlOverridesJson,'$'),'$.tokenCorrection')) STORED,
     CHECK(dependsOnActivityId<activityId), CHECK(basisActivityId<activityId),
     CHECK(tierOrdinal IS NULL OR priceActivityId IS NOT NULL),
     CHECK(cacheRead IS NULL OR cacheWrite IS NULL OR cacheRead+cacheWrite<=inputTokens),
@@ -303,6 +306,20 @@ table(
     ` AND foregroundHistoryMeasurementActivityId IS NOT NULL)),
     FOREIGN KEY(priceActivityId,tierOrdinal) REFERENCES price_tiers(priceActivityId,tierOrdinal)`,
 )
+// Derived first-adoption reference, rebuilt only from retained actual measurements.
+table(
+  'quality_measurement_references',
+  `firstExhaustionMeasurementActivityId INTEGER NOT NULL ${measurement}`,
+)
+index('quality_measurement_references_singleton', 'quality_measurement_references((1))', true)
+constraint(
+  'quality_measurement_references',
+  'adopted_measurement',
+  'NOT EXISTS(SELECT 1 FROM local_measurements WHERE activityId=NEW.firstExhaustionMeasurementActivityId' +
+    ' AND baselineMeasurementActivityId IS NOT NULL)',
+  'First exhaustion reference requires an adopted quality measurement',
+)
+immutable('quality_measurement_references', ['firstExhaustionMeasurementActivityId'])
 table(
   'block_measurements',
   `
@@ -1135,10 +1152,6 @@ index(
   'local_measurements_quality_current',
   'local_measurements(basisActivityId DESC,dependsOnActivityId DESC,activityId DESC)' +
     ' WHERE baselineMeasurementActivityId IS NOT NULL',
-)
-index(
-  'local_measurements_quality_exhausted',
-  'local_measurements(activityId) WHERE baselineMeasurementActivityId IS NOT NULL AND inputTokens>=896000',
 )
 index(
   'local_measurements_baseline_source',

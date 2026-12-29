@@ -1,3 +1,4 @@
+import { isContextExhausted } from '../../economics/context-quality.js'
 import type { ProviderQuantities } from './economic-model.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { originalCallPrice } from './prices.js'
@@ -27,6 +28,53 @@ export interface ForegroundQualitySource {
 function write(database: DatabaseSync): void {
   if (!database.isTransaction)
     throw new Error('Quality changes require their actual source transaction')
+}
+
+/** Pure bounded control projection. After inherits its actual adopted before controls;
+ * it never borrows the current route or a later measurement's correction. */
+export function readMeasurementCorrection(database: DatabaseSync, id: ActivityId): number {
+  const row = database
+    .prepare(
+      `SELECT reading.kind,
+    CASE WHEN reading.kind='after' THEN before.contextTokenCorrection ELSE reading.contextTokenCorrection END AS tokenCorrection,
+    before.activityId AS beforeId
+    FROM local_measurements AS reading
+    LEFT JOIN compression_completions AS completion ON completion.afterMeasurementActivityId=reading.activityId
+    LEFT JOIN decisions AS decision ON decision.activityId=completion.decisionActivityId
+    LEFT JOIN local_measurements AS before ON before.activityId=decision.beforeMeasurementActivityId
+    WHERE reading.activityId=?`,
+    )
+    .get(id)
+  if (row === undefined || (row.kind === 'after' && row.beforeId === null))
+    throw new Error('Quality measurement lost its actual correction source')
+  return measurementCorrection(row.tokenCorrection)
+}
+
+/** Pure decoder of the generated scalar. The override text remains the only stored input. */
+export function measurementCorrection(value: unknown): number {
+  if (value === null) return 1
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+    throw new Error('Invalid measurement token correction')
+  return value
+}
+
+/** Pure optional projection; the default is represented by absence throughout public reads. */
+export function readMeasurementCorrectionFields(
+  database: DatabaseSync,
+  id: ActivityId,
+): { readonly tokenCorrection?: number } {
+  const tokenCorrection = readMeasurementCorrection(database, id)
+  return tokenCorrection === 1 ? {} : { tokenCorrection }
+}
+
+/** The accepted context/after fact owns this projection in its source transaction.
+ * Reuse never invokes this mutation; reconstruction replays surviving facts in acceptance order. */
+export function adoptQualityMeasurement(database: DatabaseSync, id: ActivityId): void {
+  write(database)
+  const accepted = measurement(database, id)
+  if (!isContextExhausted(accepted.inputTokens, accepted.tokenCorrection)) return
+  if (database.prepare('SELECT 1 FROM quality_measurement_references').get() !== undefined) return
+  database.prepare('INSERT INTO quality_measurement_references VALUES (?)').run(id)
 }
 
 /** Pure indexed source-period predecessor shared by baseline and adopted-reading proofs. */
@@ -164,6 +212,7 @@ function measurement(database: DatabaseSync, id: ActivityId): AcceptedQualityMea
     basisActivityId: basis,
     dependsOnActivityId: depends,
     inputTokens: integer(row.inputTokens),
+    ...readMeasurementCorrectionFields(database, id),
     foregroundHistoryMeasurementActivityId: activityId(
       integer(row.foregroundHistoryMeasurementActivityId),
     ),
@@ -171,20 +220,33 @@ function measurement(database: DatabaseSync, id: ActivityId): AcceptedQualityMea
   }
 }
 
-/** Pure current/base/actual-first read. The existing unique period provenance algorithm is
- * reused; no hasBaseline/exhaustion state or fallback first fact is synthesized by this read. */
-export function readCurrentQuality(database: DatabaseSync): CurrentQuality {
-  const adopted = readCurrentQualityBaseline(database)
+/** Pure latest adopted measurement by content source, shared with paged retention reads. */
+function currentQualityRow(database: DatabaseSync) {
   const row = database
     .prepare(
       `SELECT activityId FROM local_measurements WHERE baselineMeasurementActivityId IS NOT NULL
     ORDER BY basisActivityId DESC,dependsOnActivityId DESC,activityId DESC LIMIT 1`,
     )
     .get()
+  return row
+}
+
+/** Pure current calibration for displaying ages in this page's consistent view. */
+export function readAgeCorrection(database: DatabaseSync) {
+  const row = currentQualityRow(database)
+  return row === undefined
+    ? {}
+    : readMeasurementCorrectionFields(database, activityId(integer(row.activityId)))
+}
+
+/** Pure current/base/actual-first read. The existing unique period provenance algorithm is
+ * reused; no hasBaseline/exhaustion state or fallback first fact is synthesized by this read. */
+export function readCurrentQuality(database: DatabaseSync): CurrentQuality {
+  const adopted = readCurrentQualityBaseline(database)
+  const row = currentQualityRow(database)
   const first = database
     .prepare(
-      'SELECT activityId FROM local_measurements WHERE baselineMeasurementActivityId IS NOT NULL AND inputTokens>=896000' +
-        ' ORDER BY activityId LIMIT 1',
+      'SELECT firstExhaustionMeasurementActivityId AS activityId FROM quality_measurement_references',
     )
     .get()
   if (adopted === null) {
@@ -199,7 +261,10 @@ export function readCurrentQuality(database: DatabaseSync): CurrentQuality {
     first === undefined ? null : measurement(database, activityId(integer(first.activityId)))
   if (
     current.baselineMeasurementActivityId !== base.activityId ||
-    (current.inputTokens >= 896000 && firstExhaustion === null)
+    (isContextExhausted(current.inputTokens, current.tokenCorrection) &&
+      firstExhaustion === null) ||
+    (firstExhaustion !== null &&
+      !isContextExhausted(firstExhaustion.inputTokens, firstExhaustion.tokenCorrection))
   )
     throw new Error('Current quality measurement contradicts its baseline/first exhaustion fact')
   return { current, baseline: base, firstExhaustion }

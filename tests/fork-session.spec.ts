@@ -51,7 +51,7 @@ describe('public fork consumers over real SQL inheritance and SDK ownership', ()
       expect(restored.adapter.maintenanceRequests).toEqual([])
       await restored.generate('only this child subsequent source '.repeat(1500))
       await restored.generate('seal the child original work at its next genuine request')
-      // A body cut already contains >4000 original tokens, so its first genuine request
+      // A body cut already contains >6000 original tokens, so its first genuine request
       // seals block 1 before appending the new large child input into block 2.
       expect((await restored.blocks()).filter(block => block.sealActivityId !== null).map(block => block.blockNumber)).toEqual(point === 'start' ? [1] : [1, 2])
       expect(JSON.stringify((await restored.prefix()).slice(0, cut + 1))).toBe(JSON.stringify(original))

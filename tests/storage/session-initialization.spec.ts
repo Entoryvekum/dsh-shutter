@@ -74,7 +74,8 @@ function pending(promise: Promise<unknown>) { const state = { settled: false }; 
  * fabricated publication port or extra read is needed by this initialization fixture. */
 async function fixture(seed: 'none' | 'empty' | 'inherited' = 'none') {
   const f = await createStartupTestContext(false), id = SessionId('initialize-' + randomUUID())
-  const handle = await f.ctx.agents.create({ sessionId: id, ...(seed === 'none' ? {} : { seed: [], inheritedEventCount: SessionLogOffset(0) }), ...(seed === 'inherited' ? {meta:{isSeeded:true}} : {}) })
+  const handle = seed === 'none' ? await f.ctx.agents.create({ sessionId: id })
+    : await f.ctx.agents.createFromData(await f.ctx.sessionData.create(id, seed === 'inherited' ? { isSeeded: true } : {}, { seed: [], inheritedEventCount: SessionLogOffset(0) }))
   const agent = handle.agent, registrationRawEnd = rawCut(agent.session.seq), tail: SessionEvent[] = []
   const remove = f.ctx.on('session/event', (session, event) => { if (session === agent.session) tail.push(event) })
   const options = { storageRoot: join(f.storageRoot, 'managed'), meterSignature: 'initialization-meter', registrationRawEnd, freshRoutes: null as typeof routes | null, onCommitted: vi.fn() }

@@ -1,46 +1,11 @@
 import { expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { lifecycleFixture, lifecyclePrefix } from '../lifecycle-fixture.js'
+import { lifecyclePrefix } from '../lifecycle-fixture.js'
 import { ownerPeer } from '../gateway-fixture.js'
 import { createUIRemoteClient } from '../ui-remote-client-fixture.js'
 import { maintenanceInput } from '../maintenance-public-fixture.js'
 
-const route = { provider: 'startup-test', model: 'fixed' }
-
-async function webHost() {
-  const host = await lifecycleFixture('web-session', true, { uiTransport: true })
-  try {
-    // Only the HTTP counterpart is absent. Fork and upload services are official Loader entries.
-    host.ctx.provide('connection', {
-      rpc: { intercept: () => () => {} },
-      fetch: { register: () => () => {} },
-    })
-    const entries = [
-      'agent-default-model',
-      'workspace',
-      'fs-local',
-      'attachment-local',
-      'commands',
-      'client-file-upload',
-      'api-session-controller',
-    ].map((id) => ({
-      id,
-      name: import.meta.resolve('@deepseek-ai/dsh-' + id),
-      ...(id === 'agent-default-model'
-        ? { config: route }
-        : id === 'attachment-local'
-          ? { config: { dshHome: host.directory } }
-          : {}),
-    }))
-    await host.ctx.loader.root.update([...host.ctx.loader.root.data, ...entries])
-    await host.ctx.loader.await()
-    expect(host.ctx.get('sessionController')).toBeDefined()
-    return host
-  } catch (cause) {
-    await host.dispose()
-    throw cause
-  }
-}
+import { webHost, route } from './workspace-host.js'
 
 it.each([false, true])(
   'Fork keeps exactly the selected history and can continue independently (managed=%s)',
@@ -126,6 +91,14 @@ it.each([false, true])(
         expect(parentSent).toContain('parent after the fork')
         expect(parentSent).not.toContain('continue the child')
         expect(await lifecyclePrefix(f, child)).toEqual(childHistory)
+        if (enabled) {
+          // The Shutter UI owns the child handle. Unlike a caller-owned SDK
+          // handle it must be released for the official delete reservation.
+          expect(await f.ctx.workspaceRegistry.deleteSession(child.id)).toEqual([child.id])
+          expect(f.ctx.agents.get(child.id)).toBeUndefined()
+          expect(await f.ctx.sessionPersistence.stat(child.id)).toBeUndefined()
+          expect(await f.ctx.sessionPersistence.stat(agent.id)).toBeDefined()
+        }
       } finally {
         await client.fiber.dispose()
       }

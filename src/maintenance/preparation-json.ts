@@ -102,7 +102,7 @@ function recordsOf(value: unknown): readonly unknown[] {
   if (Array.isArray(value)) return value
   if (!object(value)) return []
   if (Array.isArray(value.records)) return value.records
-  return 'type' in value || 'id' in value ? [value] : []
+  return 'kind' in value || 'block' in value ? [value] : []
 }
 
 /** Pure strict-document envelope classification; the original scanner issue retains priority. */
@@ -199,7 +199,7 @@ export function parsePreparationJson(text: string): PreparationJson {
       if (
         parent.root &&
         parent.close === SyntaxKind.CloseBraceToken &&
-        (key === 'type' || key === 'id')
+        (key === 'kind' || key === 'block')
       )
         parent.record = true
     } else if (token === SyntaxKind.OpenBraceToken || token === SyntaxKind.OpenBracketToken) {

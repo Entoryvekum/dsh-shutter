@@ -37,9 +37,13 @@ Owner可以跨插件重挂存在，Binding只属于一次挂载。TargetGuard不
 
 使用官方原版DSH公开接口，不修改宿主、全局安装或node_modules，不以compat fallback恢复已经撤销的私有SDK合同。
 
-原生自动压缩的隔离依赖 Cordis 4.2.1 的 `internal/listener` 和 Loader 的 Fiber 生命周期。按模块导出与注册回调的对象身份识别官方 BasicCompactionEngine，在原预设作用域内过滤其 `agent/pre-step` 和 `agent/request-error` 两处监听。切换模型的压力检查也走 `agent/pre-step`。每次取事件中 Agent 的真实 Session 查纳管结论。普通会话执行原监听，其余会话调用 `next()` 继续后续处理。安装时重启已有的自动后端使监听生效，后加载的后端在注册时生效。卸载时先撤销过滤，再按当前配置重启仍在运行的自动后端。全程不写配置，不重启仅手动的实例。此处是宿主版本耦合点，升级时须核对注册接口、监听范围和生命周期。
+原生自动压缩的隔离依赖 Cordis 4.3.0 的 `internal/listener` 和 Loader 的 Fiber 生命周期。按模块导出与注册回调的对象身份识别官方 BasicCompactionEngine，在原预设作用域内过滤其 `agent/pre-step` 和 `agent/request-finish` 两处监听。后者处理上下文超限和输出上限调整后截断的恢复。切换模型的压力检查也走 `agent/pre-step`。每次取事件中 Agent 的真实 Session 查纳管结论。普通会话执行原监听，其余会话调用 `next()` 继续后续处理。安装时重启已有的自动后端使监听生效，后加载的后端在注册时生效。卸载时先撤销过滤，再按当前配置重启仍在运行的自动后端。全程不写配置，不重启仅手动的实例。此处是宿主版本耦合点，升级时须核对注册接口、监听范围和生命周期。
 
-DSH 0.3 通过 `dsh-session-store` 提供 sessions，通过 `dsh-session-data-persisted` 提供 sessionData。Agent Loop 忽略旧的 `agents` 配置，调用方通过 `ctx.agents.create` 和 `ctx.agents.resume` 启动或恢复会话。
+DSH 0.4 通过 `dsh-session-store` 提供 sessions，通过 `dsh-session-data-persisted` 提供 sessionData。Agent Loop 忽略旧的 `agents` 配置，调用方通过 `ctx.agents.create` 和 `ctx.agents.resume` 启动或恢复会话。
+
+维护调用的 `max-tokens` 结束原因允许携带正安全整数 `maxTokens`，原样保留。它不改变内容轮次和重试上限。
+
+服务端检查及构建只豁免锁定版 `dsh-llm` 声明入口重复导出 `MessageSourceMap` 的 TS2308，核对包版本、路径、导出语句和完整诊断。其余依赖声明照常检查。
 
 Cordis 等待 dshHomePath 服务就绪。首次异步安装前固定 dshHomePath('shutter') 返回的数据根，按存储合同规范为物理根。之后改变工作目录、安装目录或目录解析服务，不改变本次接入使用的根。
 
@@ -47,13 +51,13 @@ Cordis 等待 dshHomePath 服务就绪。首次异步安装前固定 dshHomePath
 
 先同步安装请求barriers及Session通知，再枚举现有Agent。同步通知立即绑定具体Session、原seq、首输入及实际调用来源，异步接受不得按ID或“最近调用”补猜。
 
-新空会话只保留瞬时启用意愿，不预建管理库。首条合格输入固定意愿和价格资格；普通旧历史、用户关闭或首次缺价旁路，真实Shutter标签却无权威管理记录时明确失败。标签验证须核结构化来源，具体规则见[Block合同](context-blocks.md)。
+新空会话只保留瞬时启用意愿，不预建管理库。首条合格输入固定意愿、路由和价格资格。普通旧历史、用户关闭、首次缺价或窗口不合格时旁路，真实Shutter标签却无权威管理记录时明确失败。标签验证须核结构化来源，具体规则见[Block合同](context-blocks.md)。
 
 新会话只在观察到非空的 agent/inbox/spliced 时登记首输入。此时 DSH 还没有写入这条用户消息，pre-step 能把 start1 放在它前面。若接入前缀或接入期间的通知已经包含实际对话（包括直接追加的非空 user/message），普通会话保持普通，后续排队不会追溯纳管。探测尚未完成时，仍须先核对已有管理事实。
 
 ### 2.2 首轮工具和初始化
 
-首条合格输入到来时，同步安装管理工具与系统提示，随后开始enrollment IO。宿主在 `agent/pre-step` 之前通过 `ToolStep.capture` 固定本步工具，并交给 `systemPrompt.assemble` 组装系统提示，不能等初始化写盘后才注册；注册成功也不证明初始化完成。
+首条合格输入到来时，通过 Agent 的 `runMaintenance` 在宿主收集工具前保留空闲阶段。已有 Shutter 接入操作持有该阶段时沿用它。DSH 串行公告 Agent 创建期间已经占用维护阶段。为允许后续创建监听器同步排入首输入，Shutter 在交还创建回调前读取待接管路由的窗口声明，限同一实例、同一路由、此次创建期间使用，到达空闲即丢弃。按首输入固定的路由调用 `ctx.llm.resolveModelInfo`，检查 `context.contextWindow`。未声明或小于 1,000,000 时走普通会话，提示实际原因。查得合格结果后安装管理工具与系统提示，启动 enrollment IO，随即交还空闲阶段。受管会话在 pre-step 用本步选择检查窗口，再进入请求准备。宿主在 `agent/pre-step` 之前通过 `ToolStep.capture` 固定本步工具，并交给 `systemPrompt.assemble` 组装系统提示，不能等初始化写盘后才注册；注册成功也不证明初始化完成。
 
 TargetGuard下核对实际身份、同次固定持久前缀、live尾部及期间同步通知，提交完整enrollment、原文映射、采用价格及等待/费用初始零组。只有完整目标才能进入管理；DDL空壳不发布。失败时关闭请求门禁，撤回临时注册，不提前发模型。
 
@@ -84,7 +88,7 @@ pre-step不能等待这个尚未append的start1，否则形成回调返回与宿
 
 ### 3.2 agent/request顺序
 
-DSH 0.3.0-rc.3 仍在 `step/start` 后、`llm.prepareCall` 前调用公开的 `agent/request`。宿主已标记该入口为弃用，升级时须复核逐次请求的检查时机。本次请求依次完成：
+DSH 0.4.0-rc.1 仍在 `step/start` 后、`llm.prepareCall` 前调用公开的 `agent/request`。宿主已标记该入口为弃用，升级时须复核逐次请求的检查时机。本次请求依次完成：
 
 1. 显式join前一次前台Source及已取消任务的实际退出。
 2. 补收已存在replacement，完成原永久授权的剩余pending。

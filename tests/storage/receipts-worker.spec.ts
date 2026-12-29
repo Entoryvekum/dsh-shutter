@@ -110,7 +110,7 @@ describe('real replacement worker command and commit publication',()=>{
       expect(after).toBeGreaterThan(result.raw.activityId);expect(Object.isFrozen(result.raw)).toBe(true)
       const change={kind:'replacement-receipt',activityId:result.raw.activityId,decisionActivityId:f.d,blockNumber:original.blockNumber,afterMeasurementActivityId:after}
       expect(f.changes.slice(count)).toEqual([change])
-      expect(f.observations).toEqual([{change,receipt:{decisionActivityId:BigInt(f.d),blockNumber:BigInt(original.blockNumber)},block:{representation:'hidden',currentRatingActivityId:null},pending:undefined,
+      expect(f.observations).toEqual([{change,receipt:{decisionActivityId:BigInt(f.d),blockNumber:BigInt(original.blockNumber)},block:{representation:'reduced',currentRatingActivityId:BigInt(result.raw.activityId)},pending:undefined,
         complete:{afterMeasurementActivityId:BigInt(after)},reading:{kind:'after',dependsOnActivityId:BigInt(result.raw.activityId),basisActivityId:BigInt(result.raw.activityId),baselineMeasurementActivityId:BigInt(after),controlOverridesJson:null}}])
       expect((await f.store.readPendingApplications({decisionActivityId:f.d})).applications).toEqual([])
       const snapshot=facts(f.paths.databasePath)
@@ -159,7 +159,7 @@ describe('real replacement worker command and commit publication',()=>{
         expect(posted).toBe(0)
       } finally {await post.join();post.restore()}
       const wrong=structuredClone(command) as any
-      wrong.event.data.message.source.shutter.decisionKey='wrong permanent key'
+      wrong.event.data.source.decisionKey='wrong permanent key'
       await expect(f.store.acceptReplacement(wrong)).rejects.toMatchObject({name:'DomainCommandRejected'})
       expect((await f.store.readIdentity()).sessionId).toBe(f.paths.sessionId)
       expect(facts(f.paths.databasePath)).toEqual(before);expect(f.changes).toHaveLength(count)

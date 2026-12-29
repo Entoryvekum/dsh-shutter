@@ -1,4 +1,4 @@
-import { inspectPreparationAudit, validatePreparationRecords } from './preparation-records.js'
+import { validatePreparationRecords } from './preparation-records.js'
 import type {
   PreparationContent,
   PreparationIssue,
@@ -30,13 +30,13 @@ function crossBlockRepetition({ contents }: RuleInput): readonly RuleIssue[] {
   const blocks = contents.map((block) => {
     const texts = new Map<string, { characters: number; ids: string[] }>()
     let characters = 0
-    for (const fragment of block.fragments) {
-      let entry = texts.get(fragment.text)
+    for (const item of block.entries) {
+      let entry = texts.get(item.text)
       if (entry === undefined) {
-        entry = { characters: Array.from(fragment.text).length, ids: [] }
-        texts.set(fragment.text, entry)
+        entry = { characters: Array.from(item.text).length, ids: [] }
+        texts.set(item.text, entry)
       }
-      entry.ids.push(fragment.id)
+      entry.ids.push(item.source)
       characters += entry.characters
     }
     return { number: block.number, texts, characters }
@@ -49,14 +49,14 @@ function crossBlockRepetition({ contents }: RuleInput): readonly RuleIssue[] {
       const smallerCharacters = Math.min(left.characters, right.characters)
       if (smallerCharacters < 1000) continue
       let repeatedCharacters = 0
-      const matches: { fragments: [string, string]; characters: number }[] = []
+      const matches: { entries: [string, string]; characters: number }[] = []
       for (const [text, entry] of left.texts) {
         const other = right.texts.get(text)
         if (other === undefined || entry.characters === 0) continue
-        // Multiset intersection counts each fragment at most once per block pair.
+        // Multiset intersection counts each item at most once per block pair.
         for (let k = 0; k < Math.min(entry.ids.length, other.ids.length); k++) {
           repeatedCharacters += entry.characters
-          matches.push({ fragments: [entry.ids[k]!, other.ids[k]!], characters: entry.characters })
+          matches.push({ entries: [entry.ids[k]!, other.ids[k]!], characters: entry.characters })
         }
       }
       if (repeatedCharacters < 1000 || repeatedCharacters * 10 < smallerCharacters * 9) continue
@@ -109,10 +109,7 @@ export function diagnosePreparationBatch(
     if (target === undefined) throw new Error('Accepted preparation has no frozen target')
     return {
       number: block.number,
-      fragments: inspectPreparationAudit(
-        block.audit,
-        target.sources.map((source) => source.source),
-      ).fragments,
+      entries: block.audit[0].entries,
     }
   })
   contents.push(...recovered.contents)

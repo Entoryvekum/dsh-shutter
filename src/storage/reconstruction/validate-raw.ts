@@ -1,3 +1,4 @@
+import { correctedTokens } from '../../economics/token-correction.js'
 import {
   readActualForegroundResponse,
   validateForegroundTermination,
@@ -167,6 +168,8 @@ function validateRawTierBoundaries(index: SelectionIndex, fact: Fact<'raw-event'
     ].join(':')
     if (boundaryKeys.has(key)) throw new Error('A real first tier boundary key occurs twice')
     boundaryKeys.add(key)
+    const correction = selectedParent(index, boundary.priceActivityId, ['price-adoption']).rule
+      .tokenCorrection
     const threshold = priceTiers
       .get(boundary.priceActivityId)!
       .get(boundary.tierOrdinal)!.lowerBoundTokens
@@ -179,7 +182,7 @@ function validateRawTierBoundaries(index: SelectionIndex, fact: Fact<'raw-event'
     const hot = start.hot
     const status = hot.status === 'known' ? 'hot-append' : hot.status
     if (
-      boundary.inputTokens < threshold ||
+      correctedTokens(boundary.inputTokens, correction) < threshold ||
       status !== boundary.supportStatus ||
       hot.normalMissTokens !== boundary.normalMissTokens ||
       hot.referenceInputHash !== boundary.hotReferenceInputHash ||
@@ -187,7 +190,7 @@ function validateRawTierBoundaries(index: SelectionIndex, fact: Fact<'raw-event'
       (hot.status === 'known' &&
         boundary.inputTokens - hot.normalMissTokens! !== hot.referenceInputTokens) ||
       (boundary.normalMissTokens !== null &&
-        boundary.inputTokens - boundary.normalMissTokens >= threshold)
+        correctedTokens(boundary.inputTokens - boundary.normalMissTokens, correction) >= threshold)
     )
       throw new Error('Real tier boundary contradicts its original start hot evidence')
     const reset = selectedParent(index, boundary.resetActivityId, ['enrollment', 'raw-event'], id)

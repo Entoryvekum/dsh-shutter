@@ -54,6 +54,7 @@ export interface VolumeAcceptance {
 }
 
 export interface AcceptedQualityMeasurement {
+  readonly tokenCorrection?: number
   readonly activityId: ActivityId
   readonly kind: 'context' | 'after'
   readonly basisActivityId: ActivityBasis

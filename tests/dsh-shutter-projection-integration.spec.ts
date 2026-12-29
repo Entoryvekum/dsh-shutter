@@ -37,7 +37,7 @@ class ProjectionAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   /** Pure exact-route capability; real DSH validates effort before dispatch. */
   override async resolveModel(provider: string, model: string) {
-    return { ...await super.resolveModel(provider, model),
+    return { ...await super.resolveModel(provider, model), context: { contextWindow: 1_000_000 },
       reasoning: { efforts: [{ id: route.reasoningEffort, name: 'High' }] } }
   }
   /** Real DSH streaming boundary; this local adapter performs no network IO. */
@@ -170,8 +170,7 @@ describe('shared Shutter projection through real DSH and native interfaces', () 
   afterAll(async () => { try { await meter?.dispose() } finally { await f?.dispose() } })
   async function withAgent(work: (agent: Agent, source: ReturnType<typeof seed>, metadata: ShutterProjectionMetadata) => Promise<void>, withTools = false, missingStart = false, initialMetadata = false) {
     const id = SessionId(`shared-projection-${++serial}`), source = seed(testSession(id), withTools, missingStart, initialMetadata)
-    const handle = await f.ctx.agents.create({ sessionId: id, seed: source.events,
-      agentOptions: route })
+    const handle = await f.ctx.agents.createFromData(await f.ctx.sessionData.create(id, {}, { seed: source.events }), { agentOptions: route })
     // A real capable route preserves an unchanged latest system prompt at series start.
     // Otherwise LOOP legitimately clears later system nodes; an adapter identity check would
     // then test that normalization rather than Shutter's source-boundary ordering.
@@ -206,8 +205,8 @@ describe('shared Shutter projection through real DSH and native interfaces', () 
       const cold = await persisted(f, agent.session), replay = coldCapture(cold.events, old.rawEnd, f.ctx.sessions.messageProjections)
       const replayed = projectShutterContext(replay, source.firstManagedRawBoundary, seq => readShutterProjectionSource(cold.events[seq]!))
       expect(replayed).toEqual(fixed)
-      const child = await f.ctx.agents.create({ sessionId: SessionId(`initial-null-child-${++serial}`), seed: cold.events.slice(0, old.rawEnd),
-        inheritedEventCount: SessionLogOffset(old.rawEnd), meta: { isSeeded: true }, agentOptions: route })
+      const child = await f.ctx.agents.createFromData(await f.ctx.sessionData.create(SessionId(`initial-null-child-${++serial}`),
+        { isSeeded: true }, { seed: cold.events.slice(0, old.rawEnd), inheritedEventCount: SessionLogOffset(old.rawEnd) }), { agentOptions: route })
       let childSources: Awaited<ReturnType<typeof sourceMetadata>> | undefined
       try {
         childSources = await sourceMetadata(f, child.agent)
@@ -392,8 +391,8 @@ describe('shared Shutter projection through real DSH and native interfaces', () 
         .toThrow('before its successor start')
       // Actual create adopts this fixed original prefix. No fork completion or
       // storage authorization is invented; inherited source identity is explicit.
-      const child = await f.ctx.agents.create({ sessionId: SessionId(`gap-child-${++serial}`), seed: rawCut,
-        inheritedEventCount: SessionLogOffset(rawCut.length), meta: { isSeeded: true }, agentOptions: route })
+      const child = await f.ctx.agents.createFromData(await f.ctx.sessionData.create(SessionId(`gap-child-${++serial}`),
+        { isSeeded: true }, { seed: rawCut, inheritedEventCount: SessionLogOffset(rawCut.length) }), { agentOptions: route })
       let childSources: Awaited<ReturnType<typeof sourceMetadata>> | undefined
       try {
         childSources = await sourceMetadata(f, child.agent)
