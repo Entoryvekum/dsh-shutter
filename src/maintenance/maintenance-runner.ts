@@ -26,6 +26,7 @@ import type {
 import { MaintenanceTaskFailure } from './maintenance-task-failure.js'
 import { MaintenanceTaskStopped, throwIfMaintenanceStopped } from './maintenance-task-stop.js'
 import { readMaintenanceResponse } from './maintenance-response.js'
+import type { DecisionProposal } from './decision-response.js'
 import { acceptDecisionEntries, readDecisionSubmissions } from './decision-response.js'
 import {
   readSummaryPreparationTargets,
@@ -48,7 +49,10 @@ import type { MeterOperation } from '../measurement/types.js'
 import { decisionPrompt } from './decision-prompt.js'
 import type { DecisionPromptTarget } from './decision-prompt.js'
 import { assembleFixedContextPlanInput } from '../source/session-source-assembly.js'
-import { inspectFixedContextPlan } from '../measurement/fixed-context-readings.js'
+import {
+  inspectFixedContextPlan,
+  measureDistillations,
+} from '../measurement/fixed-context-readings.js'
 import { measureDecisionEconomicEvidence } from '../measurement/decision-input-readings.js'
 import { reconstructCallInputs } from '../call/call-input-reconstruction.js'
 import { detachDecisionReadSet } from '../measurement/decision-source.js'
@@ -335,13 +339,10 @@ export class MaintenanceRunner implements ActualReferenceOwner {
     taskStartActivityId: ActivityId,
     original: FixedSessionSource,
     call: MaintenanceCallSettings,
-    lowerTolerance: number,
     signal: AbortSignal,
   ): Promise<DecisionCompletion | null> {
     activityId(taskStartActivityId)
     throwIfMaintenanceStopped(taskStartActivityId, signal)
-    if (!Number.isFinite(lowerTolerance) || lowerTolerance < 0 || lowerTolerance >= 1)
-      throw new TypeError('Invalid decision lower tolerance')
     const fixed = settings(call)
     const { binding } = this.options
     return binding.run(async () => {
@@ -352,7 +353,24 @@ export class MaintenanceRunner implements ActualReferenceOwner {
         throw new TypeError('Decision runner requires its actual decision task')
       if (original.sessionHeader.id !== binding.coordinator.agent.id)
         throw new Error('Decision original I belongs to another owner')
-      const targets = readDecisionPreparationTargets(task, original)
+      // Read only missing immutable texts for summaries completed after capture.
+      const available = new Set(original.summaries.map((item) => item.captured.block.blockNumber))
+      const payloadIds = [
+        ...new Set(
+          task.targets
+            .filter((t) => !available.has(t.blockNumber))
+            .map((t) => t.summary.minimalPayloadId),
+        ),
+      ]
+      const late =
+        payloadIds.length === 0
+          ? []
+          : await binding.ordered.captureCurrent(() => binding.store.readPayloads({ payloadIds }))
+      const targets = readDecisionPreparationTargets(
+        task,
+        original,
+        new Map(late.map((item) => [item.payloadId, item.value])),
+      )
       const projection = projectShutterContext(
         original.surface,
         original.capture.firstManagedRawBoundary,
@@ -376,7 +394,7 @@ export class MaintenanceRunner implements ActualReferenceOwner {
           throw new Error('Decision model node differs from its original SQL identity')
         return { raw }
       })
-      parts.push({ local: decisionPrompt(targets) })
+      parts.push({ local: decisionPrompt(targets, task) })
       binding.signal.throwIfAborted()
       throwIfMaintenanceStopped(taskStartActivityId, signal)
       if (this.sender !== undefined)
@@ -389,16 +407,7 @@ export class MaintenanceRunner implements ActualReferenceOwner {
       this.sender = sender // Only this task's live sender is lent; SQL retains previous calls.
       let failure: { cause: unknown } | undefined
       try {
-        return await this.collectDecision(
-          task,
-          targets,
-          original,
-          parts,
-          fixed,
-          sender,
-          lowerTolerance,
-          signal,
-        )
+        return await this.collectDecision(task, targets, original, parts, fixed, sender, signal)
       } catch (cause: unknown) {
         failure = { cause }
         throw cause
@@ -709,10 +718,9 @@ Restart every requested block from the original source context. No results or pa
     root: readonly MaintenanceSendPart[],
     call: MaintenanceCallSettings,
     sender: MaintenanceCallSender,
-    lowerTolerance: number,
     signal: AbortSignal,
   ): Promise<DecisionCompletion | null> {
-    const accepted = new Map<number, DecisionChoice>()
+    const accepted = new Map<number, DecisionProposal>()
     let input: MaintenanceSendInput = { ...call, baseCallStartActivityId: null, parts: root }
     for (let round = 1; ; round++) {
       const response = await this.request(task, null, sender, input, round, signal)
@@ -732,7 +740,6 @@ Restart every requested block from the original source context. No results or pa
           targets.map((target) => accepted.get(target.number)!),
           original,
           response.end.endActivityId,
-          lowerTolerance,
           signal,
         )
       if (limited && accepted.size === previous)
@@ -780,10 +787,9 @@ Restart every requested block from the original source context. No results or pa
    * returns null without a decision/auth fact; the real model end and fees remain accepted. */
   private async completeDecision(
     task: DecisionTaskPreparation,
-    choices: readonly DecisionChoice[],
+    choices: readonly DecisionProposal[],
     original: FixedSessionSource,
     callEndActivityId: ActivityId,
-    lowerTolerance: number,
     signal: AbortSignal,
   ): Promise<DecisionCompletion | null> {
     const { binding, meter } = this.options
@@ -802,12 +808,11 @@ Restart every requested block from the original source context. No results or pa
           taskStartActivityId: task.taskStartActivityId,
           callEndActivityId,
           choices,
-          lowerTolerance,
           plan: null,
           economics: null,
         })
       })
-    // Only final D can require late cold text. Its immutable SQL summary/rating addresses
+    // Only final D needs both late summary texts. Its immutable SQL summary/rating addresses
     // stay those of the original task; original I/source knowledge never changes.
     const numbers = new Set(D.map((choice) => choice.blockNumber))
     const late = task.targets.filter(
@@ -852,6 +857,7 @@ Restart every requested block from the original source context. No results or pa
         return {
           captured: byNumber.get(choice.blockNumber)!,
           targetRepresentation: choice.targetRepresentation,
+          ...(choice.text === undefined ? {} : { distilledText: choice.text }),
         }
       }),
       hypotheses,
@@ -865,16 +871,49 @@ Restart every requested block from the original source context. No results or pa
       throw new Error('Actual decision plan differs from original m_I input length')
     binding.signal.throwIfAborted()
     throwIfMaintenanceStopped(task.taskStartActivityId, signal)
+    const proposals = await this.measuredChoices(
+      planInput,
+      choices,
+      task,
+      plan.planTokens,
+      cancellation,
+    )
+    cancellation.throwIfAborted()
     return this.completeDecisionEconomics(
       task,
-      choices,
+      proposals,
       planInput,
       plan,
       callEndActivityId,
-      lowerTolerance,
       signal,
       cancellation,
     )
+  }
+
+  /** No writes. Attach the two readings to the exact task-local choice before SQL capture. */
+  private async measuredChoices(
+    input: ReturnType<typeof assembleFixedContextPlanInput>,
+    choices: readonly DecisionProposal[],
+    task: DecisionTaskPreparation,
+    planTokens: number,
+    signal: AbortSignal,
+  ): Promise<readonly DecisionChoice[]> {
+    if (!choices.some((choice) => choice.text !== undefined)) return choices
+    const hidden = new Map(
+      task.targets
+        .filter(({ sample }) => sample.contextMeasurementActivityId === task.context.activityId)
+        .map(({ sample }) => [sample.blockNumber, sample.hiddenContextTokens]),
+    )
+    const readings = await measured(
+      measureDistillations(input, planTokens, hidden, this.options.meter, signal),
+    )
+    return choices.map(({ text, ...choice }) => {
+      if (text === undefined) return choice
+      const distillation = readings.get(choice.blockNumber)
+      if (!distillation || distillation.text !== text)
+        throw new Error('Missing measurement for the selected distillation')
+      return { ...choice, distillation }
+    })
   }
 
   /** Pure roots and explicit cold addresses from the action's one economic source set. */
@@ -927,7 +966,6 @@ Restart every requested block from the original source context. No results or pa
     planInput: ReturnType<typeof assembleFixedContextPlanInput>,
     plan: Awaited<ReturnType<typeof inspectFixedContextPlan>>,
     callEndActivityId: ActivityId,
-    lowerTolerance: number,
     signal: AbortSignal,
     cancellation: AbortSignal,
   ): Promise<DecisionCompletion | null> {
@@ -982,7 +1020,6 @@ Restart every requested block from the original source context. No results or pa
         taskStartActivityId: task.taskStartActivityId,
         callEndActivityId,
         choices,
-        lowerTolerance,
         plan,
         economics: {
           ...economics,

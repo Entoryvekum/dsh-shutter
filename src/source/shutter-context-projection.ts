@@ -211,7 +211,7 @@ export function publicShutterMessages(
 export type VisibleShutterNode<N extends ShutterContextNode = ShutterContextNode> = N & {
   readonly message: Message
 }
-type Representation = 'raw' | 'reduced' | 'minimal' | 'hidden'
+type Representation = 'raw' | 'reduced' | 'minimal' | 'distilled' | 'hidden'
 
 export interface ShutterModelBlock {
   readonly blockNumber: number
@@ -603,7 +603,7 @@ function validateRangeSource<N extends ShutterContextNode>(
   integer(source.blockNumber, 1)
   if (numbers.has(source.blockNumber)) throw new Error('Repeated block source metadata')
   numbers.add(source.blockNumber)
-  if (!['raw', 'reduced', 'minimal', 'hidden'].includes(source.representation)) {
+  if (!['raw', 'reduced', 'minimal', 'distilled', 'hidden'].includes(source.representation)) {
     throw new TypeError('Invalid source representation')
   }
   digest(source.hash)

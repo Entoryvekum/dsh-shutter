@@ -93,18 +93,18 @@ describe('actual precheck readings and current derived source transaction',()=>{
     expect(plan).toContain('SEARCH');expect(plan).toContain('local_measurements_context_identity')
   })
 
-  it('installs one unprotected original interval and first volume with the new sample, and never replaces them with later detached readings',()=>{
+  it('installs only the first volume without an economic interval and never replaces it with later detached readings',()=>{
     const f=fixture();f.seal();const input=f.input([f.unprepared()]),first=acceptPrecheck(f.db,input)
-    expect(first.acceptance.intervals).toHaveLength(1)
+    expect(first.acceptance.intervals).toHaveLength(0)
     const id=first.acceptance.samples[0]!.activityId
-    expect(f.db.prepare('SELECT unpreparedMeasurementActivityId,volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({unpreparedMeasurementActivityId:BigInt(id),volumeMeasurementActivityId:BigInt(id)})
+    expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:BigInt(id)})
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:80n,pendingMeasurements:0n})
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(80n)
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens,unpreparedTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()).toEqual({unpreparedWaitingTokens:80n,unpreparedTokenCalls:0n})
+    expect(f.db.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
+    expect(f.db.prepare('SELECT compressibleTokens FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()).toEqual({compressibleTokens:0n})
     expect(acceptPrecheck(f.db,input).change).toBeUndefined()
     const next=acceptPrecheck(f.db,{...input,context:{...input.context,controlOverrides:controlOverrides({reasoningEffort:ReasoningEffortId('high')})},blocks:[f.unprepared(200,20)]})
     expect(next.acceptance.samples[0]!.activityId).not.toBe(id);expect(next.acceptance.intervals).toEqual([])
-    expect(f.db.prepare('SELECT volumeMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:BigInt(id),unpreparedMeasurementActivityId:BigInt(id)})
+    expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:BigInt(id)})
     expect(readBlock(f.db,{number:blockNumber(1)})!.sample).toEqual(next.acceptance.samples[0])
     expect(readBlock(f.db,{number:blockNumber(1)})!.volumeMeasurementActivityId).toBe(id)
   })
@@ -121,20 +121,20 @@ describe('actual precheck readings and current derived source transaction',()=>{
     expect(plan).not.toMatch(/SCAN call(?:\n|$)/)
   })
 
-  it('includes protected signed volume, preserves the first sample, and requires a new legitimate check after protection clears',()=>{
+  it('includes protected signed volume, preserves the first sample, and does not start waiting after protection clears',()=>{
     const f=fixture();f.seal(true);const old=f.input([f.unprepared(10,30)]),accepted=acceptPrecheck(f.db,old)
     expect(accepted.acceptance.intervals).toEqual([])
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:-20n,pendingMeasurements:0n})
     f.body(true)
     expect(acceptPrecheck(f.db,old).acceptance.intervals).toEqual([])
     const fresh=acceptPrecheck(f.db,f.input([f.unprepared(10,30)]))
-    expect(fresh.acceptance.intervals).toHaveLength(1)
+    expect(fresh.acceptance.intervals).toHaveLength(0)
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:-20n,pendingMeasurements:0n})
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(0n)
+    expect(f.db.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
     expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get()!.volumeMeasurementActivityId).toBe(BigInt(accepted.acceptance.samples[0]!.activityId))
   })
 
-  it('keeps the old interval ineligible when a real reasoning tool closes in (b,k], without any latest-user protection',()=>{
+  it('retains a volume-only measurement when a real reasoning tool closes in (b,k], without any latest-user protection',()=>{
     const f=fixture(),id=ToolCallId('spanning-tool'),header=f.session.append('request/header',{reason:'initial',header:{config:{provider:'p',model:'m'}}});f.ordinary(header)
     const stream=new AssistantStreamAccumulator();stream.push({time:1,chunk:{type:'finish',reason:{kind:'tool-calls'}}})
     const event=f.session.append('assistant/message',{turn:1,step:1,message:createAssistantMessage({source:{provider:'p',model:'m'},content:[{type:'reasoning',text:'reasoning'},{type:'tool-call',id,name:'test',arguments:'{}'}]}),stream:[...stream.snapshot()]},{surfaceOp:'append'})
@@ -147,11 +147,11 @@ describe('actual precheck readings and current derived source transaction',()=>{
     expect(f.db.prepare('SELECT firstProtectedBlock,lastProtectedBlock,resultEventActivityId FROM tool_calls').get()).toEqual({firstProtectedBlock:1n,lastProtectedBlock:1n,resultEventActivityId:BigInt(closed)})
     const late=acceptPrecheck(f.db,old)
     expect(late.acceptance.samples).toHaveLength(1);expect(late.acceptance.intervals).toEqual([])
-    expect(f.db.prepare('SELECT unpreparedMeasurementActivityId FROM blocks WHERE number=1').get()!.unpreparedMeasurementActivityId).toBeNull()
+    expect(f.db.prepare('SELECT candidateMeasurementActivityId FROM blocks WHERE number=1').get()!.candidateMeasurementActivityId).toBeNull()
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:80n,pendingMeasurements:0n})
     expect(acceptPrecheck(f.db,old).acceptance.intervals).toEqual([])
     const fresh=acceptPrecheck(f.db,f.input([f.unprepared()]))
-    expect(fresh.acceptance.intervals).toHaveLength(1)
+    expect(fresh.acceptance.intervals).toHaveLength(0)
     expect(fresh.acceptance.samples[0]!.activityId).not.toBe(late.acceptance.samples[0]!.activityId)
   })
 
@@ -188,12 +188,12 @@ describe('actual precheck readings and current derived source transaction',()=>{
     expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
-  it('saves a late old unknown measurement without restoring unknown waiting or preparation volume after complete summary',()=>{
+  it('saves a late old unknown measurement without restoring waiting or preparation volume after complete summary',()=>{
     const f=fixture();f.seal();const old=f.input([f.unprepared()]);summary(f)
     const result=acceptPrecheck(f.db,old)
     expect(result.acceptance.samples).toHaveLength(1);expect(result.acceptance.intervals).toEqual([])
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:0n,pendingMeasurements:0n})
-    expect(f.db.prepare('SELECT volumeMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:null,unpreparedMeasurementActivityId:null})
+    expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:null})
     expect(()=>acceptPrecheck(f.db,f.input([f.unprepared()]))).toThrow('summary already known')
   })
 
@@ -235,8 +235,8 @@ describe('actual precheck readings and current derived source transaction',()=>{
         const ordinal=prior===undefined ? 1 : Number(prior.priceEvidenceOrdinal)+1,route=Number(db.prepare('SELECT COUNT(*) n FROM foreground_settlements').get()!.n)+1
         db.prepare('INSERT INTO foreground_settlements VALUES (?,?,1,?,0,?,?,?)').run(raw.activityId,start.routeId,start.originalPriceActivityId,route,ordinal,ordinal)
         const tail=db.prepare('SELECT * FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY activityId DESC LIMIT 1').get(start.originalPriceActivityId)!,stats=db.prepare('SELECT * FROM session_statistics').get()!
-        db.prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,0,?,?,?,?)').run(raw.activityId,start.routeId,start.originalPriceActivityId,stats.compressibleTokens!,stats.unpreparedWaitingTokens!,
-          BigInt(tail.compressibleTokenCalls as bigint)+BigInt(stats.compressibleTokens as bigint),BigInt(tail.unpreparedTokenCalls as bigint)+BigInt(stats.unpreparedWaitingTokens as bigint))
+        db.prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,0,?,?)').run(raw.activityId,start.routeId,start.originalPriceActivityId,stats.compressibleTokens!,
+          BigInt(tail.compressibleTokenCalls as bigint)+BigInt(stats.compressibleTokens as bigint))
         db.prepare("UPDATE call_accounting_counts SET openCalls=openCalls-1 WHERE routeId=? AND purpose='foreground'").run(start.routeId)
         for(const calculator of ['local','provider']) db.prepare('INSERT INTO pending_call_calculations VALUES (?,?)').run(start.startActivityId,calculator)
       })
@@ -245,6 +245,10 @@ describe('actual precheck readings and current derived source transaction',()=>{
     const firstPrice=settle(0.1);settle(0.1);const secondPrice=settle(0.2)
     const positive={...f.unprepared(),ratingActivityId:firstRating,reducedContextTokens:40,minimalContextTokens:30}
     const negative={...f.unprepared(),blockNumber:blockNumber(2),ratingActivityId:secondRating,reducedContextTokens:120,minimalContextTokens:30}
+    // Two older settlements in the first price group overflow token-times-calls,
+    // while the signed sample difference itself still fits. The same input can then succeed.
+    expect(()=>acceptPrecheck(db,{...input,blocks:[{...positive,reducedContextTokens:Number.MAX_SAFE_INTEGER}]})).toThrow('Domain integer overflow')
+    expect(db.prepare('SELECT COUNT(*) n FROM economic_intervals').get()!.n).toBe(0n)
     const late=acceptPrecheck(db,{...input,blocks:[positive,negative]}).acceptance
     expect(late.samples.every(sample=>sample.activityId>input.context.basisActivityId)).toBe(true)
     expect(late.intervals).toHaveLength(2)
@@ -263,8 +267,8 @@ describe('actual precheck readings and current derived source transaction',()=>{
       const end=a('maintenance-call-end',call);db.prepare("UPDATE maintenance_calls SET endActivityId=?,endKind='complete',endPullObserved=1 WHERE startActivityId=?").run(end,call)
       db.prepare('INSERT INTO maintenance_responses(endActivityId,streamOutcomeJson,assembledResponseJson) VALUES (?,?,?)').run(end,'{"finish":{"kind":"stop"}}',canonicalJsonHash([{type:'text',text:JSON.stringify({choices:[{blockNumber:2,representation:'raw',retentionLevel:4}]})}]).json)
       const decision=a('decision',task);db.prepare('UPDATE decision_tasks SET endActivityId=? WHERE startActivityId=?').run(decision,task)
-      db.prepare("INSERT INTO decisions(activityId,decisionKey,lowerTolerance,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule) VALUES (?,?,0.1,'not-applicable','not-applicable','not-applicable','not-applicable','not-applicable',?)").run(decision,canonicalJson(['precheck',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
-      db.prepare("INSERT INTO decision_choices VALUES (?,2,'raw',4)").run(decision)
+      db.prepare("INSERT INTO decisions(activityId,decisionKey,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule) VALUES (?,?,'not-applicable','not-applicable','not-applicable','not-applicable','not-applicable',?)").run(decision,canonicalJson(['precheck',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
+      db.prepare("INSERT INTO decision_choices VALUES (?,2,'raw',4,NULL,NULL,NULL)").run(decision)
       const changes=new WaitingChanges(db,activityId(decision));changes.exit(2);changes.save()
       db.prepare('INSERT INTO block_ratings VALUES (?,2,4,?)').run(decision,original.foregroundHistoryMeasurementActivityId)
       db.prepare('UPDATE blocks SET currentRatingActivityId=?,expiryActivityId=NULL WHERE number=2').run(decision)
@@ -292,7 +296,7 @@ describe('actual precheck readings and current derived source transaction',()=>{
       response:{streamOutcome:{finish:{kind:'stop'}},assembledResponse:[{type:'text',text:'renew'}],replayMessage:null,retainedToolCalls:null}}).acceptance
     const renewal=completeDecision(f.db,{taskStartActivityId:task.taskStartActivityId,callEndActivityId:end.endActivityId,
       choices:[{blockNumber:blockNumber(1),hash:'A'.repeat(43),targetRepresentation:'raw',retentionLevel:1}],
-      lowerTolerance:0.1,plan:null,economics:null}).acceptance
+      plan:null,economics:null}).acceptance
     const late=acceptPrecheck(f.db,held)
     expect(late.acceptance.samples).toHaveLength(1)
     expect(late.acceptance.samples[0]!.ratingActivityId).toBe(rating)
@@ -313,7 +317,7 @@ describe('actual precheck readings and current derived source transaction',()=>{
       const task=beginDecisionTask(f.db,{contextMeasurementActivityId:measured.contextMeasurementActivityId,schedulingRoute:{provider:'p',model:'m'},force:false,targets:[{blockNumber:blockNumber(1),measurementActivityId:measured.samples[0]!.activityId}]})
       const call=beginMaintenanceCall(f.db,{taskStartActivityId:task.taskStartActivityId,route:{provider:'p',model:'m'},price:{fixedCost:0,tiers:[{tierOrdinal:0,lowerBoundTokens:0,hitPrice:0.1,missPrice:0.2,outputPrice:0.3}]},generationOptions:{},baseCallStartActivityId:null,parts:[{payload:'actual renewal response input'}],cacheInput:{referenceStatus:'none',referenceInputHash:null,sharedPrefixTokens:0,estimationRule:'ideal-prefix-v1'}})
       const end=finishMaintenanceCall(f.db,{startActivityId:call.startActivityId,endKind:'complete',pullObserved:true,response:{streamOutcome:{finish:{kind:'stop'}},assembledResponse:[{type:'text',text:'renew the raw block'}],replayMessage:null,retainedToolCalls:null}}).acceptance
-      rating=completeDecision(f.db,{taskStartActivityId:task.taskStartActivityId,callEndActivityId:end.endActivityId,choices:[{blockNumber:blockNumber(1),hash:'A'.repeat(43),targetRepresentation:'raw',retentionLevel:level}],lowerTolerance:0.1,plan:null,economics:null}).acceptance.decisionActivityId
+      rating=completeDecision(f.db,{taskStartActivityId:task.taskStartActivityId,callEndActivityId:end.endActivityId,choices:[{blockNumber:blockNumber(1),hash:'A'.repeat(43),targetRepresentation:'raw',retentionLevel:level}],plan:null,economics:null}).acceptance.decisionActivityId
       ratedAt=12000
       expect(f.db.prepare('SELECT foregroundHistoryMeasurementActivityId FROM block_ratings WHERE activityId=? AND blockNumber=1').get(rating)!.foregroundHistoryMeasurementActivityId).toBe(BigInt(measured.foregroundHistoryMeasurementActivityId))
       expect(f.db.prepare('SELECT clock.tokens FROM blocks AS block JOIN foreground_history_measurements AS clock ON clock.activityId=block.foregroundHistoryMeasurementActivityId WHERE block.number=1').get()!.tokens).toBe(5000n)

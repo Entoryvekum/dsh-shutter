@@ -1,3 +1,5 @@
+import { createScope } from '@deepseek-ai/dsh-scope'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { ContextMeter } from '../../src/measurement/context-meter.js'
 import { nativeArtifacts } from '../fixtures/native-artifacts.mjs'
 import { sentContext, unpricedResponse } from '../economic-reference.js'
@@ -7,7 +9,7 @@ import { decisionJsonChunks } from '../decision-json-fixture.js'
 import { expect, it } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { maintenanceTask } from '../maintenance-context.js'
-import { maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
+import { maintenanceInput, maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
 
 type Host = Awaited<ReturnType<typeof fixture>>
 
@@ -32,7 +34,7 @@ async function* choose(request: GenerateOptions): AsyncGenerator<StreamChunk> {
     id,
     hash,
     representation: id === 1 ? 'raw' : 'reduced',
-    rating: { retentionLevel: id === 1 ? 4 : 3 },
+    rating: { retentionLevel: id === 1 ? 4 : 2 },
   }))
   yield {
     type: 'block-end',
@@ -42,16 +44,21 @@ async function* choose(request: GenerateOptions): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-it('declines a shorter but uneconomic subset, keeps its original waiting through restart and authorizes a later decision', async () => {
-  const options = { seedRepetitions: 6000, fixedCost: 240000 }
+it.each([undefined, { upper: 0.3 }])('raises the precheck threshold after a refusal and restores it on completion, with restart and fork (%j)', async rolloverTolerance => {
+  const options = { seedRepetitions: 6000, fixedCost: 240000, ...(rolloverTolerance ? { rolloverTolerance } : {}) }
+  const retryCost = rolloverTolerance === undefined ? 264000 : 312000
   let f = await fixture(options)
   const comparison = () => f.ctx.shutterUI.snapshot().footers.find(row => row.owner === f.agent.id)?.comparison
   const prepared = Promise.withResolvers<void>()
   const stop = f.ctx.on('shutter/maintenance-settled', (op) => {
     if (op.reference.kind === 'summary' && op.session === f.agent.session) prepared.resolve()
   })
-  const answer = async (request: GenerateOptions, kind: string) =>
-    kind === 'decision' ? choose(request) : undefined
+  const instructions: string[] = []
+  const answer = async (request: GenerateOptions, kind: string) => {
+    if (kind !== 'decision') return
+    instructions.push(maintenanceTask(request)!.instruction)
+    return choose(request)
+  }
   try {
     f.setHook(answer)
     await f.seed(2)
@@ -60,7 +67,12 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     for (let i = 0; i < 6 && (await f.decisions()).length === 0; i++)
       await f.generate('wait for both candidates ' + i)
     await f.settleForeground(f.agent)
+    const cut = f.agent.session.snapshotEvents().findLast(event => event.type === 'assistant/message')!
     const rejected = await decision(f, 0)
+    expect(instructions).toHaveLength(1)
+    expect(instructions[0]).toContain(JSON.stringify({ openBlock: 3, latestUserBlock: 3 }))
+    expect(JSON.parse(instructions[0]!.trimEnd().split('\n').at(-1)!)).toEqual([1,2].map(id =>
+      ({id, hash: expect.any(String), representation:'raw', minimal:'Public memory.'})))
     const blocks = await f.blocks()
     const block = blocks[1]!
     const sample = block.sample!
@@ -79,7 +91,7 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     )
     expect(rejected.amounts.Kcache.amount).toBe(options.fixedCost)
     expect(rejected.amounts.Hkv.amount).toBeGreaterThan(0)
-    expect(rejected.amounts.Hkv.amount).toBeLessThan(0.9 * options.fixedCost)
+    expect(rejected.amounts.Hkv.amount).toBeLessThan(options.fixedCost)
     expect(rejected.amounts.Hquality.amount).toBe(0)
     expect(rejected.amounts.J).toEqual({ status: 'not-applicable', amount: null })
     expect(rejected.amounts.Bnow.amount).toBe(0)
@@ -90,7 +102,8 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('UNIQUE RAW BLOCK 2')
     const before = await f.overview()
     // The entry comparison covered both candidates, before the model renewed one.
-    expect(comparison()!.benefit).toBeGreaterThan(0.9 * options.fixedCost)
+    expect(comparison()!.threshold).toBe(options.fixedCost)
+    expect(comparison()!.benefit).toBeGreaterThan(options.fixedCost)
     expect(comparison()!.contextMeasurementActivityId).toBe(before.quality.current!.activityId)
     expect(before.waiting.Hkv.amount).toBe(rejected.amounts.Hkv.amount! + original)
     await f.dispose()
@@ -104,19 +117,21 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
     expect(f.trace).toEqual([])
     f.setHook(answer)
     let waiting = before.waiting.Hkv.amount!
-    while (waiting <= 0.9 * options.fixedCost) {
+    while (waiting <= retryCost) {
       await f.generate('keep the second raw block for one more turn')
       await f.settleForeground(f.agent)
       expect(comparison()).toEqual({
         contextMeasurementActivityId: (await f.overview()).quality.current!.activityId,
         benefit: waiting,
-        threshold: 0.9 * options.fixedCost,
+        threshold: retryCost,
       })
       waiting += original
       expect((await f.overview()).waiting.Hkv.amount).toBe(waiting)
       expect(f.replacements()).toEqual([])
       expect(f.trace).not.toContain('decision')
     }
+    // The larger configured margin spans at least one full settlement above K.
+    if (rolloverTolerance) expect(waiting - original).toBeGreaterThan(options.fixedCost)
     await f.generate('now consider the remaining candidate')
     await f.settleForeground(f.agent)
     expect(await f.decisions()).toHaveLength(2)
@@ -134,6 +149,30 @@ it('declines a shorter but uneconomic subset, keeps its original waiting through
       expect(sent).toContain('UNIQUE RAW BLOCK 1')
       expect(sent).not.toContain('UNIQUE RAW BLOCK 2')
       expect(sent).toContain('Prepared public Runtime summary.')
+    }
+    // A new candidate after the completion sees ordinary cost again.
+    await f.generate(' advance the original history'.repeat(9500))
+    await f.generate('check the new cycle')
+    await f.settleForeground(f.agent)
+    expect((await f.blocks())[1]!.expiryActivityId).not.toBeNull()
+    expect(comparison()?.threshold).toBe(options.fixedCost)
+
+    // Fork back to the refusal after the parent has compressed. Only the retained
+    // decisions/completions can determine which threshold the child sees.
+    const consumer = f.ctx.plugin({ inject: ['agents', 'sessionPersistence'], apply() {} })
+    await consumer.await()
+    const caller = createScope(consumer.ctx, {})
+    try {
+      const child = await f.ctx.shutter.forkAgent(caller.ctx, f.agent.id, cut.seq, {
+        sessionId: SessionId('retry-after-refusal'),
+      })
+      child.followup(maintenanceInput('Continue independently after the economic refusal'))
+      await child.whenIdle()
+      await f.settleForeground(child)
+      expect(f.ctx.shutterUI.snapshot().footers.find(row => row.owner === child.id)?.comparison?.threshold).toBe(retryCost)
+      expect(comparison()?.threshold).toBe(options.fixedCost)
+    } finally {
+      await caller.dispose()
     }
   } finally {
     stop()
@@ -168,7 +207,7 @@ it('only a returning route with an uncached block and a miss premium triggers th
     await f.settleForeground(f.agent)
     const sample = (await f.blocks())[1]!.sample!
     const coldSaving = 2 * (sample.rawContextTokens - sample.reducedContextTokens!)
-    expect(coldSaving).toBeGreaterThan(0.9 * 50000)
+    expect(coldSaving).toBeGreaterThan(50000)
     expect((await f.overview()).waiting.Hkv.amount).toBe(0)
     expect(await f.decisions()).toEqual([])
     f.selectModel('costly')

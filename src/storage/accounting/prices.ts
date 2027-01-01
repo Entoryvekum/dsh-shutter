@@ -43,23 +43,22 @@ export function readPriceRule(database: DatabaseSync, id: ActivityId): PriceRule
 }
 
 /** The original adoption and all of its tiers are already installed in this transaction.
- * That new source invokes this once: every new group inherits current signed Q/U while
- * its own P/V start at zero. Existing adoption replay returns before this projection. */
+ * That new source invokes this once: every new group inherits current signed Q while
+ * its own P starts at zero. Existing adoption replay returns before this projection. */
 export function projectPriceWaitingGroups(database: DatabaseSync, id: ActivityId): void {
   if (!database.isTransaction)
     throw new Error('Price waiting projection requires its original adoption transaction')
   const rule = readPriceRule(database, id)
   const statistics = database
-    .prepare('SELECT compressibleTokens,unpreparedWaitingTokens FROM session_statistics LIMIT 1')
+    .prepare('SELECT compressibleTokens FROM session_statistics LIMIT 1')
     .get()
   if (statistics === undefined) throw new Error('Price source has no initial waiting aggregates')
   const known = signedInteger(statistics.compressibleTokens)
-  const unprepared = integer(statistics.unpreparedWaitingTokens)
-  // Later entry/exit or the first settlement must never seed Q/U from an absent-tail zero.
+  // Later entry/exit or the first settlement must never seed Q from an absent-tail zero.
   for (const tier of rule.tiers)
     database
-      .prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,?,?,0,0)')
-      .run(id, rule.routeId, id, tier.tierOrdinal, known, unprepared)
+      .prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,?,0)')
+      .run(id, rule.routeId, id, tier.tierOrdinal, known)
 }
 
 /** Real configuration adoption, inside its source transaction. Equal last rules reuse their fact;

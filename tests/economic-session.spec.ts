@@ -53,7 +53,7 @@ describe('economic sources through actual public SQL readers and requests', () =
         if (prompt?.type !== 'text') throw new Error('Missing actual decision target list')
         const targets = JSON.parse(prompt.text.split('Targets (locate each block by its number and hash):\n')[1]!) as {id:number;hash:string}[]
         return (async function* () {
-          yield {type:'block-end' as const,index:0,block:{type:'text' as const,text:JSON.stringify({decisions:targets.map(target=>({ ...target,
+          yield {type:'block-end' as const,index:0,block:{type:'text' as const,text:JSON.stringify({decisions:targets.map(target=>({ id:target.id,hash:target.hash,
             representation:target.id===2?'raw':'reduced',rating:{retentionLevel:target.id===2?1:2}}))})}}
           yield {type:'finish' as const,reason:{kind:'stop' as const}}
         })()

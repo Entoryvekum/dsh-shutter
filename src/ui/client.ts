@@ -459,17 +459,50 @@ function createRows(useSessionRead: UseSessionRead) {
   }
 }
 
-function statusDocument({ more }: StatusPages, text: string, sources: string): StatusDocument {
-  if (!more) return { text, sources }
+// The explicit block expansion owns its cold read. A page carries only the receipt's
+// immutable task address, even for a block that has since been hidden.
+function statusDocument(
+  { more, blocks }: StatusPages,
+  text: string,
+  sources: string,
+  view: SessionReadView,
+  previous: StatusDocument['lessons'] = [],
+): StatusDocument {
+  const lessons = [...previous]
+  for (const block of blocks?.blocks ?? []) {
+    if (!block.distillation) continue
+    const { taskStartActivityId } = block.distillation
+    const number = block.blockNumber
+    lessons.push({
+      number,
+      async read(signal: AbortSignal) {
+        const { decision } = await view.readDetails(
+          { kind: 'decision-task', taskStartActivityId },
+          signal,
+        )
+        const choice = decision?.choices.find((choice) => choice.blockNumber === number)
+        if (
+          !choice?.distillation ||
+          !decision?.receipts.some((receipt) => receipt.blockNumber === number)
+        )
+          throw new Error('未找到该块已采用的提炼正文')
+        return choice.distillation.text
+      },
+    })
+  }
+  if (!more) return { text, sources, lessons }
   return {
     text,
     sources,
+    lessons,
     more: async () => {
       const next = await more()
       return statusDocument(
         next,
         text + '\n\n' + formatStatusContinuation(next),
         sources + '\n\n' + formatStatusSources(next),
+        view,
+        lessons,
       )
     },
   }
@@ -487,6 +520,7 @@ function createFooter(ctx: Context, useSessionRead: UseSessionRead) {
           first,
           formatStatusMarkdown(first),
           formatStatusSources(first, first.overview),
+          view,
         )
       },
       [view],

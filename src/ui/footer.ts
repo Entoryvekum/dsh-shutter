@@ -66,7 +66,50 @@ function StatusCopyButton({ text }: { text: string | undefined }) {
   )
 }
 
+interface Lesson {
+  readonly number: number
+  readonly read: (signal: AbortSignal) => Promise<string>
+}
+
+// A disclosure owns one transient read. Collapsing it or retiring the dialog
+// cancels display without changing the adopted text or the task that produced it.
+function AdoptedLesson({ lesson }: { lesson: Lesson }) {
+  const [open, setOpen] = useState(false)
+  const [content, setContent] = useState<string>()
+  useEffect(() => {
+    if (!open) return
+    const owner = new AbortController()
+    setContent(undefined)
+    void lesson.read(owner.signal).then(
+      (text) => {
+        if (!owner.signal.aborted) setContent(text)
+      },
+      (cause) => {
+        if (!owner.signal.aborted)
+          setContent('读取失败：' + (cause instanceof Error ? cause.message : String(cause)))
+      },
+    )
+    return () => owner.abort()
+  }, [open, lesson])
+  return h(
+    'details',
+    {
+      className: 'shutter-status-sources',
+      onToggle: (event: { currentTarget: HTMLDetailsElement }) => setOpen(event.currentTarget.open),
+    },
+    h('summary', null, '块 #' + lesson.number + ' · distilled'),
+    open
+      ? h(
+          'p',
+          { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } },
+          content ?? '正在读取…',
+        )
+      : null,
+  )
+}
+
 export interface StatusDocument {
+  readonly lessons?: readonly Lesson[]
   readonly text: string
   readonly sources: string
   readonly more?: () => Promise<StatusDocument>
@@ -316,10 +359,7 @@ function footerDetailContent(
     )
       return
     setDetails({
-      state: 'ready',
-      text: details.text,
-      sources: details.sources,
-      more: details.more,
+      ...details,
       loading: true,
     })
     try {
@@ -344,6 +384,7 @@ function footerDetailContent(
               labels: statusMarkdownLabels,
               variant: 'compact',
             }),
+            details.lessons?.map((lesson) => h(AdoptedLesson, { key: lesson.number, lesson })),
             details.sources
               ? h(
                   'details',
@@ -378,6 +419,7 @@ function footerStatistics(footer: UIFooterView) {
     ['已摘要块数', 'processed'],
     ['reduced', 'reduced'],
     ['minimal', 'minimal'],
+    ['distilled', 'distilled'],
     ['hidden', 'hidden'],
     ['压缩次数', 'compressions'],
   ] as const

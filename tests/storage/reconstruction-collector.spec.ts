@@ -231,7 +231,7 @@ describe('online fixed reconstruction collection from a published DSH generation
     } finally { vi.restoreAllMocks(); await f.close() }
   })
 
-  it('does not borrow an S-later summary end, rating or interval exit after the barrier', async () => {
+  it('does not borrow an S-later summary end, rating or candidate interval after the barrier', async () => {
     const f = await fixture(), entered = Promise.withResolvers<void>(), deliver = Promise.withResolvers<void>()
     const originalOpen = f.ctx.sessionPersistence.open.bind(f.ctx.sessionPersistence)
     try {
@@ -258,7 +258,7 @@ describe('online fixed reconstruction collection from a published DSH generation
       const { input } = await actual
       expect(completed.completionActivityId).toBeGreaterThan(input.boundary.S)
       expect(input.facts.some(fact => fact.kind === 'summary-batch-end')).toBe(false)
-      expect(input.facts.find(fact => fact.activityId === precheck.samples[0]!.activityId)).toMatchObject({ kind: 'block-measurement', interval: { exitActivityId: null } })
+      expect(input.facts.find(fact => fact.activityId === precheck.samples[0]!.activityId)).toMatchObject({ kind: 'block-measurement', interval: null })
       expect(input.payloads.some(payload => payload.value === 'reduced')).toBe(false)
     } finally { deliver.resolve(); vi.restoreAllMocks(); await f.close() }
   })

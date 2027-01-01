@@ -11,6 +11,7 @@ import { transaction } from '../../src/storage/core/sql-domain.js'
 import { activityId, blockNumber, rawCut } from '../../src/storage/primitives.js'
 import { auditFixture } from '../preparation-record-fixture.js'
 import { overviewFixture } from './overview-fixture.js'
+import { decisionTaskFixture } from './decision-task-fixture.js'
 import { applicationsFixture } from './applications-fixture.js'
 
 const fixtures: { close(): Promise<void> }[] = []
@@ -45,6 +46,16 @@ describe('original pre-model maintenance execution sources', () => {
     expect(() => readMaintenanceTaskPreparation(f.db, { taskStartActivityId: other.batchStartActivityId })).toThrow('Completed maintenance task')
     // Internal cold graph semantics deliberately still accept the real completed task.
     expect(transaction(f.db, false, () => readMaintenanceTaskSource(f.db, other.batchStartActivityId))).toMatchObject({ purpose: 'summary', rawEnd: original.rawEnd, endActivityId: expect.any(Number) })
+  })
+
+  it('locates the open block and latest user block at the decision cut, even after later input', async () => {
+    const f = await decisionTaskFixture({ protectLast: true })
+    fixtures.push(f)
+    const task = beginDecisionTask(f.db, { ...f.input, targets: f.input.targets.slice(0, 1) })
+    f.user('later input in block 3')
+    const source = readMaintenanceTaskPreparation(f.db, { taskStartActivityId: task.taskStartActivityId })
+    expect(source).toMatchObject({ purpose: 'decision', openBlock: 3, latestUserBlock: 2 })
+    expect(source.targets.map(target => target.blockNumber)).toEqual([1])
   })
 
   it('returns original mI/history/frozen prepared samples before any decision call and ignores later current rating/context', async () => {

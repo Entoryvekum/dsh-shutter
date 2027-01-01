@@ -168,6 +168,7 @@ function readDecisionPreparation(
   return {
     ...base,
     purpose: 'decision',
+    ...decisionPositions(database, source.rawEnd, source.basisActivityId),
     context: context.context,
     history: {
       activityId: context.history,
@@ -187,6 +188,29 @@ function readDecisionPreparation(
     },
     force: route.force === 1n,
     targets,
+  }
+}
+
+/** Pure location read at the task cut. Later seals and queued user inputs are outside I. */
+function decisionPositions(database: DatabaseSync, end: RawCut, basis: number) {
+  const block = database
+    .prepare(
+      'SELECT number,endTagSeq FROM blocks WHERE startTagSeq<? ORDER BY startTagSeq DESC LIMIT 1',
+    )
+    .get(end)
+  const user = database
+    .prepare(
+      'SELECT member.blockNumber FROM user_inputs u JOIN raw_events r ON r.activityId=u.eventActivityId ' +
+        'LEFT JOIN block_sources member ON member.seq=r.seq WHERE u.eventActivityId<=? AND r.seq<? ORDER BY u.eventActivityId DESC LIMIT 1',
+    )
+    .get(basis, end)
+  return {
+    openBlock:
+      block && (block.endTagSeq === null || integer(block.endTagSeq) >= end)
+        ? blockNumber(integer(block.number))
+        : null,
+    latestUserBlock:
+      user && user.blockNumber !== null ? blockNumber(integer(user.blockNumber)) : null,
   }
 }
 

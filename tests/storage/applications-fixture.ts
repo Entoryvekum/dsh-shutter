@@ -14,7 +14,7 @@ import type { AdoptBefore, ApplicationTarget, CompleteDecision, DecisionChoice, 
  * This does not run a model/Native, DSH replace/checkpoint or the future receipt writer. */
 function evidence(source:DecisionEconomicSources):CompleteDecision {
   const downgraded=source.task.targets.filter(target=>target.choice.targetRepresentation!==target.interval.sample.sourceRepresentation),hash=(n:number)=>Buffer.alloc(32,n).toString('base64url')
-  return {taskStartActivityId:source.task.taskStartActivityId,callEndActivityId:source.task.callEndActivityId,choices:source.task.targets.map(target=>target.choice),lowerTolerance:0.1,
+  return {taskStartActivityId:source.task.taskStartActivityId,callEndActivityId:source.task.callEndActivityId,choices:source.task.targets.map(target=>target.choice),
     plan:downgraded.length===0 ? null : {inputTokens:source.task.context.inputTokens,planTokens:50,rewritePosition:10,inputHash:hash(1),planHash:hash(2),
       coverage:downgraded.map((target,index)=>({id:String(target.choice.blockNumber),ranges:[{start:20+index*50,end:40+index*50}],start:20+index*50,end:40+index*50}))},
     economics:downgraded.length===0 ? null : {basisActivityId:source.basisActivityId,liveReferences:[],routes:source.cache.routes.map(route=>({routeId:route.routeId,comparisons:route.alternatives.map(alternative=>({source:alternative.source,
@@ -50,7 +50,7 @@ export async function applicationsFixture(options:Parameters<typeof decisionEcon
   }
   function renew() {
     const task=f.task(undefined,undefined,undefined,true),choices=task.choices.map(choice=>({...choice,targetRepresentation:'raw' as const,retentionLevel:2 as const}))
-    return completeDecision(f.db,{taskStartActivityId:task.started.taskStartActivityId,callEndActivityId:task.end.endActivityId,choices,lowerTolerance:0.1,plan:null,economics:null}).acceptance.decisionActivityId
+    return completeDecision(f.db,{taskStartActivityId:task.started.taskStartActivityId,callEndActivityId:task.end.endActivityId,choices,plan:null,economics:null}).acceptance.decisionActivityId
   }
   function reading(d:ReturnType<typeof complete>['d'],inputTokens=299):AdoptBefore&{readonly source:Extract<AdoptBefore['source'],{kind:'reading'}>} {
     const fixed=captureContext(f.db,{rawEnd:rawCut(f.session.seq),blockNumbers:[]})
@@ -70,7 +70,7 @@ export async function applicationsFixture(options:Parameters<typeof decisionEcon
       const previous=String(f.db.prepare('SELECT representation FROM blocks WHERE number=?').get(target.choice.blockNumber)!.representation)
       if(target.choice.targetRepresentation!=='hidden') f.db.prepare('INSERT INTO block_ratings VALUES (?,?,?,?)').run(id,target.choice.blockNumber,target.choice.retentionLevel,f.db.prepare('SELECT foregroundHistoryMeasurementActivityId FROM decision_tasks WHERE endActivityId=?').get(d)!.foregroundHistoryMeasurementActivityId!)
       f.db.prepare('UPDATE blocks SET representation=?,currentRatingActivityId=?,expiryActivityId=NULL WHERE number=?').run(target.choice.targetRepresentation,target.choice.targetRepresentation==='hidden' ? null : id,target.choice.blockNumber)
-      const columns={raw:null,reduced:'reducedBlocks',minimal:'minimalBlocks',hidden:'hiddenBlocks'} as const
+      const columns={raw:null,reduced:'reducedBlocks',minimal:'minimalBlocks',distilled:'distilledBlocks',hidden:'hiddenBlocks'} as const
       if(previous!=='raw') f.db.exec('UPDATE session_statistics SET '+columns[previous as keyof typeof columns]+'='+columns[previous as keyof typeof columns]+'-1')
       const next=columns[target.choice.targetRepresentation]
       if(next!==null) f.db.exec('UPDATE session_statistics SET '+next+'='+next+'+1')

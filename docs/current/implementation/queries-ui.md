@@ -61,6 +61,8 @@ Raw样本独立于blocks当前candidate/waiting/volume引用。摘要完成后�
 
 Raw/reduced/minimal占用从同份样本的对应完整长度减hidden取得，保留符号和来源。无四档时reduced/minimal不可用，真正无任何样本时Raw不可用；不填零，不临时编码局部正文来补数。计量定义见[Block中层§7](../modules/context-blocks.md#7-不同表示的token计量与数据归属)。
 
+当前表示统计只计已确认应用的 distilled。块页沿提炼回执取得原决策任务编号、正文引用及测量，按同源完整长度减 hidden 展示。用户展开该块的 distilled 时，沿原任务编号调用 readCallDetails，核对块号和替换回执后以纯文本显示该选择的正文。即使该块后来已隐藏，仍沿原提炼回执读取。未提炼、已提炼但缺读数和真实零值分别表达。
+
 ### 2.3 费用与详情
 
 local/provider分别返回已知小计和完整性，不相加，不拿一套补另一套。失败调用已有费用仍保留。完整账单仍使用 readOverview 的 summaryCostRatio，分母为零时为 not-applicable。该读数为 unknown 且同一概览的 local.total.knownSubtotal 大于零时，详情和复制文本展示 local.purposes.summary.knownSubtotal 除以该小计的百分比，注明“按已知费用”。其余 unknown 仍显示未知。展示不写回账单，也不改变调度依据。
@@ -112,7 +114,7 @@ publishedSessionIds表示实际已发布reader。协议owner区分发布归属�
 
 全局watch发布宿主当前观察和读取入口发布情况，不轮询历史事实。watchSession绑定实际reader occurrence，发送ready说明可读，带真实提交依据的invalidated要求刷新。
 
-底栏的本地长度取自 readOverview 的 quality.current。context 和 after 都按该读数的 tokenCorrection 修正完整 inputTokens。正常预检使用 decisionThreshold 同时得到实际比较的收益、下门槛和严格比较结果。通过 shutter/decision-threshold 将 contextMeasurementActivityId、benefit 和 threshold 交给 MaintenanceUI，缺证的金额为 null。按已发布 reader 实例保留当前观察，全局 watch 通过可选的 footers[].comparison 发布。没有正常比较或收到首条替换回执时撤下。客户端只在在线正常或维护中、且当前 context 的 activityId 相符时展示。该观察不落库，不触发计量，不参与授权。
+底栏的本地长度取自 readOverview 的 quality.current。context 和 after 都按该读数的 tokenCorrection 修正完整 inputTokens。正常预检使用 decisionThreshold 同时得到实际比较的收益、本轮实际门槛（普通成本或含上容差的重试成本）和严格比较结果。通过 shutter/decision-threshold 将 contextMeasurementActivityId、benefit 和 threshold 交给 MaintenanceUI，缺证的金额为 null。按已发布 reader 实例保留当前观察，全局 watch 通过可选的 footers[].comparison 发布。没有正常比较或收到首条替换回执时撤下。客户端只在在线正常或维护中、且当前 context 的 activityId 相符时展示。该观察不落库，不触发计量，不参与授权。
 
 rawRange只控制任务查询范围，不决定watchSession寿命。来自同一条订阅的各次RPC结果，仍分别解释其basis、范围和完整性，不合成为未经保证的全量snapshot。
 
@@ -134,7 +136,7 @@ step/header和新消息推进原文，不因此拆watchSession、清零任务、
 
 ready后readOverview或任务RPC先失败时，必须退休并清除失败window；不能只abort流、却留下阻止同范围重连的对象。消费流的取消处理与来源接续分别负责，来源撤回通知和全局snapshot的两种到达次序都必须成立。
 
-详细状态分别列出本地与供应商费用、块的当前内容与各档长度、保留期及保护原因、等待成本和已加载对话中的任务。底栏和详情保留 reduced、minimal 原名，详情表格的表头和内容统一左对齐。长度列区分未封块、无摘要、未测量和真实数值。数据来源默认折叠，可查看各页的记录位置、测量依据、查询范围和任务记录。
+详细状态分别列出本地与供应商费用、块的当前内容与各档长度、保留期及保护原因、等待成本和已加载对话中的任务。底栏和详情保留 reduced、minimal、distilled 原名，详情表格的表头和内容统一左对齐。长度列区分未封块、无摘要、未测量和真实数值。数据来源默认折叠，可查看各页的记录位置、测量依据、查询范围和任务记录。
 
 详细状态的概览、Block和任务各自读取分页结果。弹窗保留已显示内容，加载下一页失败时展示本次错误并允许重试；复制按钮复制已加载各页及数据来源的完整Markdown。展开的状态只属于产生它的reader occurrence，真实reader撤回或同ID换Binding时关闭并清除旧内容，前台消息更新和任务窗口扩展本身不撤销用户当前阅读。停用状态显示核心故障原文，不展示依赖健康reader的统计或详情入口。
 
@@ -175,9 +177,9 @@ session/disposed、maintenance-settled、retry结果、priceWarnings和running�
 
 fetch_block沿readArchiveSelection固定已封块身份、完整hash、表示和原成员。块号、8位前缀、完整hash同时给出时须一致；前缀歧义只检查已封档案，不纳入开放块。
 
-选择与正文在同次固定来源读取。raw去管理载体，保留真实原消息、reasoning和工具关系；reduced/minimal沿已接受摘要引用读取。hidden允许召回，缺摘要不即时生成，不要求所读表示与当前表示相同。读取不执行工具、不改评级或原地恢复旧表示，结果进入前台后是新的普通原文。
+选择与正文在同次固定来源读取。raw去管理载体，保留真实原消息、reasoning和工具关系；reduced/minimal 沿已接受摘要引用读取。distilled 只沿实际提炼回执取对应正文，未采用时沿用缺少指定表示的处理。hidden允许召回，缺摘要不即时生成，不要求所读表示与当前表示相同。读取不执行工具、不改评级或原地恢复旧表示，结果进入前台后是新的普通原文。
 
-search_block按实际已转为reduced/minimal/hidden的块构建Tantivy会话corpus。仍raw的已准备块不入索引；同会话以稳定块号幂等更新，再降级不重复新增同块。
+search_block按实际已转为 reduced/minimal/distilled/hidden的块构建Tantivy会话corpus。仍raw的已准备块不入索引；同会话以稳定块号幂等更新，再降级不重复新增同块。
 
 结果带块身份、完整minimal、最多50个Unicode字符的原文窗口及位置。附件只用已有名称和引用，不运行OCR或读取任意文件全文。索引可重建，不是SQL或原文恢复权威；父子会话的同号块独立，跨来源/重挂后不沿旧缓存发布正文。
 

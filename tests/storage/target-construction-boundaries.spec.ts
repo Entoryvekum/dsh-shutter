@@ -262,7 +262,7 @@ describe('target reconstruction source boundaries', () => {
     } finally { await f.close() }
   })
 
-  it('distinguishes 70K total unprepared volume from 20K unprotected waiting using original first samples', async () => {
+  it('rebuilds 70K pending volume independently of prepared waiting using original first samples', async () => {
     const f = await targetConstructionFixture()
     try {
       sealThird(f)
@@ -277,8 +277,8 @@ describe('target reconstruction source boundaries', () => {
           reducedContextTokens: null, minimalContextTokens: null, hiddenContextTokens: 0, prefixContextTokens: 0 })) })
       const t = f.target(); constructTarget(t.db, t.paths, 'decision-meter', prepareTargetReconstruction(f.material()))
       expect(t.db.prepare('SELECT pendingTokens,pendingMeasurements FROM preparation_volume').get()).toEqual({ pendingTokens: 70000n, pendingMeasurements: 0n })
-      expect(t.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()).toEqual({ unpreparedWaitingTokens: 20000n })
-      expect(t.db.prepare('SELECT volumeMeasurementActivityId IS NOT NULL AS measured,unpreparedMeasurementActivityId IS NOT NULL AS waiting FROM blocks WHERE number=4').get()).toEqual({ measured: 1n, waiting: 0n })
+      expect(t.db.prepare('SELECT compressibleTokens FROM session_statistics').get()).toEqual({ compressibleTokens: 120n })
+      expect(t.db.prepare('SELECT volumeMeasurementActivityId IS NOT NULL AS measured,candidateMeasurementActivityId IS NOT NULL AS waiting FROM blocks WHERE number=4').get()).toEqual({ measured: 1n, waiting: 0n })
     } finally { await f.close() }
   })
 

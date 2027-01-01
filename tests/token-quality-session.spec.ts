@@ -44,7 +44,7 @@ async function expectedPressure(f: Awaited<ReturnType<typeof fixture>>, task: nu
 }
 
 describe('quality pressure and permanent hard exhaustion through real public requests', () => {
-  it.each([{ correction: 1, timeout: false }, { correction: 1.25, timeout: false }, { correction: 1, timeout: true }])('uses actual finite Native quality growth at correction $correction (timeout=$timeout) to authorize a legal replacement while KV waiting is below the old threshold', async ({ correction, timeout }) => {
+  it.each([{ correction: 1, timeout: false }, { correction: 1.25, timeout: false }, { correction: 1, timeout: true }])('uses actual finite Native quality growth at correction $correction (timeout=$timeout) to authorize a legal replacement while KV waiting is below the cost', async ({ correction, timeout }) => {
     const f = await fixture({ rolloverPrices: { models: {fixed: {fixedCost: 1000000, tiers: [{tierOrdinal: 0,lowerBoundTokens: 0,hitPrice: 1,missPrice: 1,outputPrice: 2}], ...(correction === 1 ? {} : {tokenCorrection:correction})}}}, seedRepetitions: 950, setup: host => host.ctx.tools.register(defineContentToolFixture({
       name: 'quality_source', description: 'Return real source text for the current task.', parameters: {},
       execute: async () => [{ type: 'text', text: '^~`|'.repeat(112500) }],
@@ -110,15 +110,15 @@ describe('quality pressure and permanent hard exhaustion through real public req
       const task = (await f.decisions()).filter(value => value.endActivityId !== null).at(-1)!
       const accepted = (await f.ctx.shutter.readCallDetails(f.agent.id, { kind: 'decision-task', taskStartActivityId: task.startActivityId })).decision!
       expect(accepted.force).toBe(false)
-      expect(accepted.amounts.Hkv.amount).toBeLessThan(0.9 * accepted.amounts.Kcache.amount!)
+      expect(accepted.amounts.Hkv.amount).toBeLessThan(accepted.amounts.Kcache.amount!)
       const pressure = await expectedPressure(f, task.startActivityId, correction, timeout)
       expect(accepted.amounts.Kcache.amount).toBe(1_000_000)
       expect(pressure).toBeGreaterThan(0)
-      expect(observed?.threshold).toBe(900000)
+      expect(observed?.threshold).toBe(1_000_000)
       expect((observed!.benefit! - accepted.amounts.Hkv.amount!) / pressure).toBeCloseTo(1, 8)
       expect(comparison()).toBeUndefined()
       expect(accepted.amounts.Hquality.amount! / pressure).toBeCloseTo(1, 8)
-      expect(accepted.amounts.Hkv.amount! + accepted.amounts.Hquality.amount!).toBeGreaterThan(0.9 * accepted.amounts.Kcache.amount!)
+      expect(accepted.amounts.Hkv.amount! + accepted.amounts.Hquality.amount!).toBeGreaterThan(accepted.amounts.Kcache.amount!)
       expect(accepted.authorizedBlockNumbers).toContain(1); expect(accepted.receipts.map(receipt => receipt.blockNumber)).toContain(1)
       expect((await f.blocks())[0]!.representation).toBe('reduced')
       expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).not.toContain('UNIQUE RAW BLOCK 1 ')

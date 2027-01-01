@@ -1,4 +1,4 @@
-import { decisionPrefix, decisionSuffix } from '../authored-prompts.js'
+import { decisionPrefix, decisionMiddle, decisionSuffix } from '../authored-prompts.js'
 import { z } from 'zod'
 import {
   BlockRatingSchema,
@@ -17,7 +17,8 @@ export interface DecisionPromptTarget {
 export const DecisionSubmissionSchema = z.strictObject({
   id: z.number().int().positive(),
   hash: z.string().regex(/^[A-Za-z0-9_-]{8}$/),
-  representation: z.enum(['raw', 'reduced', 'minimal', 'hidden']),
+  representation: z.enum(['raw', 'reduced', 'minimal', 'distilled', 'hidden']),
+  text: z.string().optional(),
   rating: BlockRatingSchema.optional(),
 })
 
@@ -31,28 +32,54 @@ export function readDecisionRepresentation(
 ): RepresentationChoice {
   const issue = decisionTransitionError(current, value.representation)
   if (issue) throw new InvalidDecisionChoice(issue)
+  const entering = current === 'minimal' && value.representation === 'distilled'
+  if (entering && (!value.text?.trim() || !value.text.isWellFormed()))
+    throw new InvalidDecisionChoice(
+      'For minimal to distilled, supply nonempty Unicode text and L4.',
+    )
+  if (!entering && value.text !== undefined)
+    throw new InvalidDecisionChoice('Supply text only when moving from minimal to distilled.')
   const choice = RepresentationChoiceSchema.safeParse({
     representation: value.representation,
+    ...(entering ? { text: value.text } : {}),
     ...(value.rating === undefined ? {} : { rating: value.rating }),
   })
   if (!choice.success)
     throw new InvalidDecisionChoice(
       value.representation === 'hidden'
         ? 'Omit rating for hidden.'
-        : `For ${value.representation}, set rating.retentionLevel to an integer from ${minimumDecisionLevel[value.representation]} through 4.`,
+        : value.representation === 'distilled'
+          ? 'For distilled, set rating.retentionLevel to 4.'
+          : `For ${value.representation}, set rating.retentionLevel to an integer from ${minimumDecisionLevel[value.representation]} through 4.`,
     )
   return choice.data
 }
 
-function decisionTargetIndex(targets: readonly DecisionPromptTarget[]) {
+type IndexedTarget = DecisionPromptTarget & { readonly minimal: string }
+
+function decisionTargetIndex(targets: readonly IndexedTarget[]) {
   return targets.map((target) => ({
     id: target.number,
     hash: target.hash.slice(0, 8),
     representation: target.representation,
+    minimal: target.minimal,
   }))
 }
 
 /** Only task instructions differ; the complete registered tool prefix stays unchanged. */
-export function decisionPrompt(targets: readonly DecisionPromptTarget[]): string {
-  return decisionPrefix + JSON.stringify(decisionTargetIndex(targets)) + decisionSuffix
+export function decisionPrompt(
+  targets: readonly IndexedTarget[],
+  {
+    openBlock,
+    latestUserBlock,
+  }: { readonly openBlock: number | null; readonly latestUserBlock: number | null },
+): string {
+  const positions = { openBlock, latestUserBlock }
+  return (
+    decisionPrefix +
+    JSON.stringify(positions) +
+    decisionMiddle +
+    JSON.stringify(decisionTargetIndex(targets)) +
+    decisionSuffix
+  )
 }

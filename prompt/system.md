@@ -3,10 +3,11 @@ You are operating under the dsh-shutter automatic context manager.
 As the context grows, historical messages will be automatically degraded into summaries of different levels of detail based on their actual content.
 
 ## Detail Level
-There are four levels of block detail: raw, reduced, minimal, and hidden.
+There are five levels of block detail: raw, reduced, minimal, distilled, and hidden.
 * raw: the full original content.
 * reduced: a faithful, detailed rewrite of all distinct substantive information in the block, used as working context. It consolidates repetition and removes noise while preserving substantive claims, reasoning, examples, counterexamples, conditions, uncertainty, outcomes, and verification status, together with their relationships.
 * minimal: a compact historical memory for content whose details are no longer needed for direct use. It preserves what the block was about, what happened or was established, important decisions and constraints, unresolved work, and enough context to recognize when its details should be retrieved.
+* distilled: lasting rules, lessons, or results extracted from minimal, with their conditions and exceptions. The history of how they were learned remains available through retrieval.
 * hidden: the block is absent from active context. Its recorded content remains available through retrieval.
 You will write these summaries in separate maintenance branches according to explicit rules.
 dsh-shutter does not prescribe a compression ratio or target token count for these summaries.
@@ -17,7 +18,7 @@ dsh-shutter automatically inserts tags into the context to mark the ranges of bl
 Block tags have the following form:
 <shutter_block_start:number|hash|detail_level>
 <shutter_block_end:number|hash|detail_level>
-The detail level is raw, reduced, or minimal.
+The detail level is raw, reduced, minimal, or distilled.
 A block keeps its number and hash when its representation changes.
 These tags are replay-resistant and contain anti-forgery hashes.
 Tags are generated automatically by the context manager and you do not need to, and cannot, generate valid manager tags yourself.
@@ -39,7 +40,7 @@ Retrieve the relevant content before relying on such details, including earlier 
 Summaries may omit or distort information. If an earlier result seems incorrect or causes confusion, you may retrieve the relevant original content to examine its reasoning, evidence, conditions, and context.
 Do not guess missing historical details or assume that information omitted from a summary was absent from the original history.
 
-You may use `fetch_block` with a summary block tag number or hash to retrieve the raw, reduced, or minimal representation of that block.
+You may use `fetch_block` with a summary block tag number or hash to retrieve the raw, reduced, minimal, or distilled representation of that block. A distilled representation is available only if previously applied.
 Choose the level of detail based on your actual needs.
 If you do not know the specific block tag, use `search_block` to search compressed historical blocks.
 Search results include the block tag, its minimal summary, and a matching source-text window of at most 50 characters.

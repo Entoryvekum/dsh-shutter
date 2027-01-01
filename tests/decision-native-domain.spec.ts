@@ -100,11 +100,11 @@ describe('actual decision Native producer accepted by the SQL domain', () => {
       const opaqueComparisons = evidence.routes.flatMap(route => route.comparisons).filter(comparison => comparison.source.kind === 'unassociated')
       expect(opaqueComparisons).toHaveLength(opaque ? 1 : 0)
       if (opaque) expect(opaqueComparisons[0]).toMatchObject({ referenceInputHash: null, sharedPrefixTokens: null })
-      const completed = completeDecision(f.db, { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, lowerTolerance: 0.1, plan, economics: evidence })
+      const completed = completeDecision(f.db, { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, plan, economics: evidence })
       expect(completed.changed).toBe(true); expect(completed.acceptance.authorizedBlockNumbers).toEqual([1, 2])
       expect(f.db.prepare('SELECT inputTokens FROM local_measurements WHERE activityId=?').get(completed.acceptance.planMeasurementActivityId!)!.inputTokens).toBe(BigInt(plan.planTokens))
       expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-      expect(completeDecision(f.db, { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, lowerTolerance: 0.1, plan, economics: evidence })).toEqual({ acceptance: completed.acceptance, changed: false })
+      expect(completeDecision(f.db, { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, plan, economics: evidence })).toEqual({ acceptance: completed.acceptance, changed: false })
     } finally { await f.close() }
   })
 })

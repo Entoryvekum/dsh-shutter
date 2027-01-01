@@ -43,8 +43,8 @@ export async function archiveFixture() {
     db.prepare('INSERT INTO block_measurements VALUES (?,?,?,?,100,60,20,10,80)').run(sample,number,check.contextMeasurementActivityId,rating)
     db.prepare('INSERT INTO decision_task_targets VALUES (?,?,?)').run(task,number,sample)
     const decision=a('decision',task);db.prepare('UPDATE decision_tasks SET endActivityId=? WHERE startActivityId=?').run(decision,task)
-    db.prepare("INSERT INTO decisions(activityId,decisionKey,lowerTolerance,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule) VALUES (?,?,0.1,'unknown','unknown','unknown','unknown','unknown',?)").run(decision,canonicalJson(['overview',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
-    db.prepare('INSERT INTO decision_choices VALUES (?,?,?,?)').run(decision,number,kind,kind==='hidden' ? null : 1)
+    db.prepare("INSERT INTO decisions(activityId,decisionKey,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule) VALUES (?,?,'unknown','unknown','unknown','unknown','unknown',?)").run(decision,canonicalJson(['overview',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
+    db.prepare('INSERT INTO decision_choices VALUES (?,?,?,?,NULL,NULL,NULL)').run(decision,number,kind,kind==='hidden' ? null : 1)
     db.prepare('INSERT INTO authorized_applications VALUES (?,?)').run(decision,number)
     const before=a('local-measurement'),depends=db.prepare('SELECT activityId FROM raw_events ORDER BY seq DESC LIMIT 1').get()!.activityId!
     db.prepare("INSERT INTO local_measurements(activityId,kind,dependsOnActivityId,basisActivityId,inputTokens,foregroundHistoryMeasurementActivityId,baselineMeasurementActivityId) VALUES (?,'context',?,?,100,?,?)").run(before,depends,decision,check.foregroundHistoryMeasurementActivityId,db.prepare('SELECT baselineMeasurementActivityId FROM local_measurements WHERE activityId=?').get(check.contextMeasurementActivityId)!.baselineMeasurementActivityId!)

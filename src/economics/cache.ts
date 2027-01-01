@@ -25,6 +25,7 @@ import type { EconomicAmount } from './amount.js'
 import { representationTokens, validateBlockSample } from './volume.js'
 
 export interface CacheTarget {
+  readonly distilledReduction?: number
   readonly sample: BlockSample
   readonly targetRepresentation: BlockRepresentation
   readonly rangeStart: number
@@ -79,7 +80,13 @@ export interface CacheEconomics {
 interface WeightedTarget extends CacheTarget {
   readonly reduction: number
 }
-const representations: readonly BlockRepresentation[] = ['raw', 'reduced', 'minimal', 'hidden']
+const representations: readonly BlockRepresentation[] = [
+  'raw',
+  'reduced',
+  'minimal',
+  'distilled',
+  'hidden',
+]
 
 /** Pure validation of frozen geometry and original samples; it does not capture or repair a model input. */
 function targetsAt(input: CacheEconomicsInput): WeightedTarget[] {
@@ -100,6 +107,14 @@ function targetsAt(input: CacheEconomicsInput): WeightedTarget[] {
     const selected = representations.indexOf(target.targetRepresentation)
     if (source < 0 || selected <= source)
       throw new Error('Cache target must strictly downgrade its source representation')
+    if (target.targetRepresentation === 'distilled') {
+      if (
+        sample.sourceRepresentation !== 'minimal' ||
+        !Number.isSafeInteger(target.distilledReduction)
+      )
+        throw new Error('Expected the signed decision-context reduction of a minimal block')
+    } else if (target.distilledReduction !== undefined)
+      throw new Error('Unexpected distillation measurement')
     integer(target.rangeStart, 'source range start')
     integer(target.rangeEnd, 'source range end')
     if (
@@ -116,11 +131,13 @@ function targetsAt(input: CacheEconomicsInput): WeightedTarget[] {
     measurements.add(sample.activityId)
     return {
       ...target,
-      reduction: exactInteger(
-        BigInt(representationTokens(sample, sample.sourceRepresentation)) -
-          BigInt(representationTokens(sample, target.targetRepresentation)),
-        'selected source reduction',
-      ),
+      reduction:
+        target.distilledReduction ??
+        exactInteger(
+          BigInt(representationTokens(sample, sample.sourceRepresentation)) -
+            BigInt(representationTokens(sample, target.targetRepresentation)),
+          'selected source reduction',
+        ),
     }
   })
 }

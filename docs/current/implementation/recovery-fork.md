@@ -41,7 +41,7 @@ S/C/T、合法摘要闭包、根例外及文件权威的完整设计见中层；
 
 `target-reconstruction-selection` 及 selection/fact-closure 负责选择；validate-raw/tasks/measurements/decisions核来源；target-reconstruction/installation构造目标。
 
-块身份/seal来自真实边界，表示来自receipt，评级/到期来自对应事实；被舍弃工具结果不能解除保护。当前interval的exit按其事实裁剪，补摘要只退出目标中对应未知区间。Q/U、P/V、结算序数、双费用前缀、质量期、统计/体量和pending由选中事实重建，不复制父最终状态。
+块身份/seal来自真实边界，表示来自receipt，评级/到期来自对应事实；被舍弃工具结果不能解除保护。当前interval的exit按其事实裁剪，补摘要扣除目标的待摘要体量。Q、P、结算序数、双费用前缀、质量期、统计/体量和pending由选中事实重建，不复制父最终状态。
 
 已接受原读数/决定金额按原依据保留，不重tokenizer；目标当前J使用目标合法结算序数，旧决定term仍解释历史采用，两者不混。R01 unknown真实边界保行和NULL；无end不授予重发旧模型资格。
 

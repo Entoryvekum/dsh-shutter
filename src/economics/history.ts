@@ -17,15 +17,10 @@ import {
 } from './amount.js'
 import type { EconomicAmount } from './amount.js'
 import { validatePriceRule } from './prices.js'
-import {
-  nextRepresentationReduction,
-  unpreparedWaitingWeight,
-  validateBlockSample,
-} from './volume.js'
+import { nextRepresentationReduction, validateBlockSample } from './volume.js'
 
 export interface WaitingAmounts {
   readonly Hkv: EconomicAmount
-  readonly Hu: EconomicAmount
 }
 export interface GroupedWaitingInput {
   readonly basisActivityId: ActivityBasis
@@ -58,13 +53,11 @@ interface WeightedInterval {
   readonly measurementActivityId: ActivityId
   readonly start: ActivityBasis
   readonly x: number
-  readonly u: number
 }
 interface Contribution {
   readonly rule: PriceRule
   readonly tierOrdinal: number
   readonly P: number
-  readonly V: number
 }
 
 function pricesAt(prices: readonly PriceRule[], basis: ActivityBasis): Map<ActivityId, PriceRule> {
@@ -105,8 +98,7 @@ function weightsAt(
     return {
       measurementActivityId: sample.activityId,
       start: sample.basisActivityId,
-      x: sample.ratingActivityId === null ? 0 : nextRepresentationReduction(sample),
-      u: sample.ratingActivityId === null ? unpreparedWaitingWeight(sample) : 0,
+      x: nextRepresentationReduction(sample),
     }
   })
 }
@@ -203,14 +195,12 @@ function evaluate(
       : [...(fixedWeights ?? weightsAt(intervals, basis))].sort(
           (a, b) => a.start - b.start || a.measurementActivityId - b.measurementActivityId,
         )
-  const extra = new Map<ActivityId, { price: PriceRule; P: bigint; V: bigint }>()
+  const extra = new Map<ActivityId, { price: PriceRule; P: bigint }>()
   const uniformHit = new Map<ActivityId, boolean>()
   let cursor = 0
   let Q = 0n
-  let U = 0n
   let previousEvent = 0
   let unknownH = false
-  let unknownU = false
   for (const row of exceptions) {
     activityId(row.eventActivityId)
     routeId(row.routeId)
@@ -237,11 +227,9 @@ function evaluate(
     }
     while (cursor < weights.length && weights[cursor]!.start < row.eventActivityId) {
       Q += BigInt(weights[cursor]!.x)
-      U += BigInt(weights[cursor]!.u)
       cursor++
     }
     exactInteger(Q, 'exception selected Q')
-    exactInteger(U, 'exception selected U')
     if (price !== undefined && !uniformHit.has(price.activityId)) {
       uniformHit.set(
         price.activityId,
@@ -250,21 +238,17 @@ function evaluate(
     }
     const uniqueHit = price !== undefined && uniformHit.get(price.activityId) === true
     if (uniqueHit) {
-      const group = extra.get(price!.activityId) ?? { price: price!, P: 0n, V: 0n }
+      const group = extra.get(price!.activityId) ?? { price: price!, P: 0n }
       group.P += Q
-      group.V += U
       extra.set(price!.activityId, group)
     } else {
       unknownH ||= Q !== 0n
-      unknownU ||= U !== 0n
     }
   }
   let H = 0
-  let Hu = 0
   for (const group of contributions) {
     const hit = group.rule.tiers[group.tierOrdinal]!.hitPrice * (group.rule.tokenCorrection ?? 1)
     H = finiteAmount(H + finiteAmount(hit * group.P, 'group H'), 'H subtotal')
-    Hu = finiteAmount(Hu + finiteAmount(hit * group.V, 'group Hu'), 'Hu subtotal')
   }
   // Exceptional known contributions are grouped as integers before currency multiplication, too.
   for (const group of extra.values()) {
@@ -273,14 +257,9 @@ function evaluate(
       H + finiteAmount(hit * exactInteger(group.P, 'exception token calls'), 'exception H'),
       'H subtotal',
     )
-    Hu = finiteAmount(
-      Hu + finiteAmount(hit * exactInteger(group.V, 'exception unprepared calls'), 'exception Hu'),
-      'Hu subtotal',
-    )
   }
   return Object.freeze({
     Hkv: unknownH ? unknownAmount(H) : knownAmount(H),
-    Hu: unknownU ? unknownAmount(Hu) : knownAmount(Hu),
   })
 }
 
@@ -294,11 +273,9 @@ export function readWaitingAmounts(input: GroupedWaitingInput): WaitingAmounts {
     if (seen.has(key)) throw new Error('Repeated waiting group')
     seen.add(key)
     signedInteger(group.compressibleTokens, 'group Q')
-    integer(group.unpreparedWaitingTokens, 'group U')
     signedInteger(group.compressibleTokenCalls, 'group P')
-    integer(group.unpreparedTokenCalls, 'group V')
     if (group.activityId === null) {
-      if (group.compressibleTokenCalls !== 0 || group.unpreparedTokenCalls !== 0)
+      if (group.compressibleTokenCalls !== 0)
         throw new Error('Empty group tail has a nonempty cumulative contribution')
     } else {
       activityId(group.activityId)
@@ -309,7 +286,6 @@ export function readWaitingAmounts(input: GroupedWaitingInput): WaitingAmounts {
       rule,
       tierOrdinal: group.tierOrdinal,
       P: group.compressibleTokenCalls,
-      V: group.unpreparedTokenCalls,
     }
   })
   completeGroups(prices, seen)
@@ -335,7 +311,6 @@ export function readSelectedWaitingAmounts(input: SelectedWaitingInput): Waiting
     if (group.upper.settlement !== null) ordinalRows.set(upper, group.upper.settlement)
     const entries = new Set<number>()
     let P = 0n
-    let V = 0n
     for (const entry of group.entries) {
       activityId(entry.measurementActivityId)
       const weight = members.get(entry.measurementActivityId)
@@ -371,16 +346,12 @@ export function readSelectedWaitingAmounts(input: SelectedWaitingInput): Waiting
         )
       }
       P += BigInt(exactInteger(BigInt(weight.x) * BigInt(calls), 'selected weighted token calls'))
-      V += BigInt(
-        exactInteger(BigInt(weight.u) * BigInt(calls), 'selected weighted unprepared calls'),
-      )
     }
     if (entries.size !== weights.length) throw new Error('Missing selected sample predecessor')
     return {
       rule,
       tierOrdinal: group.tierOrdinal,
       P: exactInteger(P, 'selected P'),
-      V: exactInteger(V, 'selected V'),
     }
   })
   completeGroups(prices, seen)

@@ -30,12 +30,16 @@
 | --- | --- | --- | --- |
 | 前台流式生成或工具执行 | 手动操作不能打断当前流。核对工具结果、下一请求和各步费用 | 停止后区分未发调用和已发调用，检查邻接会话 | manual-rollover-session、flows/conversation。前台PTC真实执行。页面在回复半途刷新，核对前后两轮实际输入和结算 |
 | 后台准备 | 正常请求可使用更早已准备块。手动请求等同一后台工作 | 取消前台等待不抹去独立成果，固定输入后完成的新摘要留给后续请求 | flows/preparation-queue 验证后台积压时分批、保留入队时的模型、空闲接续和小尾批。flows/maintenance-adoption、background-preparation-session。第二批摘要在本轮发出后、计划测量后、缓存比较后完成，另测采用前取消。核对两批决策目标及后续两轮实际输入。maintenance-resume-ownership 另验并发摘要改变最终缓存参考后，本轮不重复决策，下一轮重新判断 |
-| 决策表示与评级 | 核对提示词选项表和 JSON 示例，独立检查 12 种源与目标组合，首轮和补交均不带原评级。初次 raw 可取 L0 | raw 跳级或评级过低只补交被拒块，核对存储拒绝无副作用、授权、替换、重开及 reduced 直接隐藏 | decision-prompt、storage/decisions、storage/applications-receipts、flows/maintenance |
-| 摘要原文与输出 | 核对分词边界、工具来源和模型收到的完整提示词，按三条记录重放结果 | 编号异常仅监测，缺正文补交，跨块重复整批重做，重开后核对两档正文 | preparation-source、preparation-records、batch-preparation-session、flows/maintenance |
+| 决策表示与评级 | 核对提示词选项和 JSON 示例，独立检查 4 种可见源与 5 种目标的 20 种组合。首轮和补交均不带原评级 | raw 不跳级，reduced 不直达 distilled，minimal 可续期、提炼或隐藏，distilled 只可按 L4 原样续期或隐藏。非法选择只补交对应块 | decision-prompt 对拍全部 20 种组合和提示词示例。storage/decisions 验证非法跳级不消耗任务。flows/distilled 验证同批仅补交缺正文的块 |
+| 决策时提炼 | 真实请求中先采用 minimal，等到期后在同一决策回复提交提炼正文。检查缺正文、续期改写、同批合法项保留和手动路径 | 首次按隐藏估算，实际按提炼正文计量。否决后只用于预估，下一次提交不同正文时核对授权、未缓存回收与真实请求均使用新正文，等待贡献不回改 | flows/distilled 覆盖真实 Loader 的手动与自动路径，含整批缩短而单块增长、被否决后改写、原样续期和隐藏 |
+| 提炼计量时点 | 让候选进入等待后上下文继续增长，同批提炼两块。独立编码决策固定的主对话输入、逐块替换、逐块隐藏和整批方案。否决后改变缓存前缀再预检 | 核对输入引用和各完整长度。单块回收量、占用均用同一决策输入做差。沿用提案时只复用其正文与单块读数，按本次输入重判未缓存范围和整批效果。等待差额与固定后缀预算仍取候选原样本 | flows/distilled 从脚本模型实际收到的消息独立重算。保留提交前的隔离库副本，改变缓存证据核对有符号收益、写入失败回滚和重复提交。economics/cache 对拍缓存边界、正负差额与零值 |
+| 提炼后的接续与检索 | 在授权、DSH 持久化和回执之间中断并重开，选取提炼前后切点 Fork | 不重发旧决策、不重复替换。未采用的提案不计入块统计。续期、隐藏后仍能分别取回原 minimal 与已采用的 distilled，搜索结果不重复 | flows/distilled 在首块回执后取消并重开，对比提炼前、提炼后和隐藏后 Fork，核验检索结果。browser/web 核对统计、详情和展开正文时的调用次数 |
+| 摘要原文与输出 | 核对分词边界、工具来源和模型收到的完整提示词，按三条记录重放结果 | 编号异常仅监测，错写闭合符保留后续条目，损坏正文单独补交，跨块重复整批重做，重开后核对条目归属和两档正文 | preparation-source、preparation-json、preparation-records、batch-preparation-session、flows/maintenance |
 | 摘要续写、补交与决策 | 任务内沿用原选择，显式恢复按新选择。观察下一次普通发送 | 区分补齐、毫无进展、先有进展再重复、循环改写和取消。核对真实次数和已接受成果 | flows/maintenance、flows/maintenance-model-boundary。每任务最多8轮，网络重试按请求独立计数 |
 | 工具与图片变化 | 对照原版宿主，切回合法选择再连续发送、重开 | 区分宿主先拒绝、插件单次拒绝、共享进程故障。检查同宿主另一个会话 | flows/conversation、attachment-session、flows/host-projections。图片超预算后核对重试与原图计量、重开、摘要和实际压缩 |
 | 模型窗口 | 首次输入缺窗口或不足一百万时明确提示，普通会话保留原生压缩。恰好一百万可纳管 | 受管会话切到不合格模型时不发维护或前台调用，切回后可用。重开不追溯接管 | flows/model-context-window、flows/compaction-ownership、dsh-configured-lifecycle、页面 |
 | 计量修正 | 核对封块门槛（修正后 6,000 不封、6,001 封），分别核对计龄、分批、分档和两套费用 | 改系数后旧调用按原价结算，重开和 Fork 核对历史耗尽与费用 | flows/corrected-lifecycle、flows/billing、flows/economic-tier-decision、flows/economic-tier-fork、token-quality-session、storage/token-correction、economics/cache |
+| 自动决策与经济否决 | 首次和授权严格比较 H 与 K。缩短但经济否决后只提高预检门槛，重试时仍按实际降级集合复核。核对模型收到的 minimal 和两个块号 | 等号继续等。未知经济依据、全续期、非正净缩减、连续否决、授权未完成和完成重置分别核对。跨重开与 Fork 按各自保留的事实判断 | economics/volume、economics/comparison、storage/decisions、flows/economic-waiting、flows/maintenance、maintenance-resume、decision-prompt |
 | 底栏本地上下文与压缩阈值 | 从实际输入计量和历史等待贡献核对修正后的长度、预检比例和严格比较边界 | 结算不改当次比较，重开不借用旧观察，压缩完成后显示 after 长度 | browser/web、footer-ui、flows/economic-waiting、token-quality-session |
 | 推理设置变化 | 依次选 high、extended、high、high，四轮都应成功。核对前台和维护调用收到原档位，本地按预期档位编码 | 改配置后重开、Fork、补算并比较新旧输入前缀，旧调用仍用原计量档位。映射目标无效时插件加载失败 | [flows/reasoning-effort](../../tests/flows/reasoning-effort.spec.ts)、request-controls、config-storage-root。覆盖无配置、供应商优先、按档位回退到模型配置、覆盖内置档位、显式 none 和省略。用指定目标档位独立编码对照 |
 | 两会话共用原生计量进程 | 坏输入被拒，一名排队者取消，另一名完成，两者随后正常发送 | 进程退出时核对正在执行和排队的调用、普通会话及重载后的账单 | flows/shared-meter。重复调用 ID 由真实计量入口注入，DSH 自身会先拒绝。强杀只在 Linux 运行 |

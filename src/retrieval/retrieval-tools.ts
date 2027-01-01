@@ -45,7 +45,7 @@ const summarySchema = {
   additionalProperties: false,
   properties: {
     source: { ...sourceSchema, required: true },
-    detail: { type: 'string', enum: ['reduced', 'minimal'], required: true },
+    detail: { type: 'string', enum: ['reduced', 'minimal', 'distilled'], required: true },
     text: { type: 'string', required: true },
   },
 } as const
@@ -121,6 +121,7 @@ Choose detail according to the information you need:
 - raw returns all original content in the block.
 - reduced returns its detailed summary.
 - minimal returns its concise memory.
+- distilled returns lasting knowledge previously adopted from that memory, even after hiding the block.
 
 If both number and hash are provided, they must identify the same block.
 
@@ -133,11 +134,11 @@ Retrieval returns the content as this tool's result. It does not replace earlier
       ...selector,
       detail: {
         type: 'string',
-        enum: ['raw', 'reduced', 'minimal'],
+        enum: ['raw', 'reduced', 'minimal', 'distilled'],
         required: true,
         description:
-          'The representation to retrieve: raw for original content, reduced for a detailed summary, or minimal for a concise ' +
-          'memory.',
+          'The representation to retrieve: raw for original content, reduced for a detailed summary, minimal for a concise ' +
+          'memory, or distilled for lasting knowledge.',
       },
     },
     output: {

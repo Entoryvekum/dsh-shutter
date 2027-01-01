@@ -63,7 +63,7 @@ function trace(f:Fixture) {
 }
 function summarize(queries:readonly Query[]) {
   return {statements:queries.length,rows:queries.reduce((n,q)=>n+q.rows,0),
-    unprepared:queries.filter(q=>q.sql.includes('INDEXED BY blocks_unprepared')),
+    unprepared:queries.filter(q=>q.sql.includes('volumeMeasurementActivityId')),
     intervalEnumeration:queries.filter(q=>q.sql.includes('WHERE interval.exitActivityId IS NULL ORDER BY interval.measurementActivityId')),
     tails:queries.filter(q=>q.sql.includes('FROM foreground_waiting_history AS history')),
     hPredecessors:queries.filter(q=>q.sql.includes('settled.priceActivityId=? AND settled.tierOrdinal=?'))}
@@ -75,7 +75,7 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
       const runs=[]
       for(const U of [1,24]) {
         const {f,fresh}=await unprepared(U,groups),accepted=fresh(),fixed=input(f,accepted.contextMeasurementActivityId)
-        const bases=f.db.prepare(`SELECT DISTINCT context.basisActivityId FROM blocks AS block JOIN block_measurements AS sample ON sample.activityId=block.unpreparedMeasurementActivityId
+        const bases=f.db.prepare(`SELECT DISTINCT context.basisActivityId FROM blocks AS block JOIN block_measurements AS sample ON sample.activityId=block.volumeMeasurementActivityId
           JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId`).all()
         expect(bases).toHaveLength(U===1 ? 1 : 2)
         const observed=trace(f),first=capturePrecheckEconomics(f.db,fixed),firstQueries=observed.queries.splice(0)
@@ -87,14 +87,8 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
         const summary=summarize(firstQueries),again=summarize(repeated)
         expect(summary.unprepared).toEqual([]);expect(summary.intervalEnumeration).toEqual([]);expect(summary.hPredecessors).toEqual([])
         expect(summary.tails).toHaveLength(groups);expect(again).toEqual(summary)
-        const parents=firstQueries.find(q=>q.sql==='SELECT activityId FROM local_measurements ORDER BY activityId DESC LIMIT 2')!
-        expect(parents.rows).toBeLessThanOrEqual(2)
         const candidate=firstQueries.find(q=>q.sql.includes('COUNT(*) AS count FROM blocks INDEXED BY blocks_candidates'))!
-        const seal=firstQueries.find(q=>q.sql.includes("WHERE kind='block-seal' ORDER BY activityId DESC LIMIT 1"))!
-        const plans=[parents,candidate,seal].map(query=>({sql:query.sql,plan:observed.prepare('EXPLAIN QUERY PLAN '+query.sql).all().map(row=>String(row.detail))}))
-        expect(plans[0]!.plan.join('\n')).not.toMatch(/TEMP B-TREE/)
-        expect(plans[1]!.plan.join('\n')).toMatch(/blocks_candidates/)
-        expect(plans[2]!.plan.join('\n')).toMatch(/SEARCH .*activities.*kind/)
+        expect(observed.prepare('EXPLAIN QUERY PLAN '+candidate.sql).all().map(row=>String(row.detail)).join('\n')).toMatch(/blocks_candidates/)
         runs.push(summary)
         // Next genuine ordinary measurement still uses the original current member
         // identities; no call/Native result or historical sample is rewritten.
@@ -105,10 +99,10 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
     }
   })
 
-  it('does not borrow same-raw future-basis U for an older mI',async()=>{
-    const {f,numbers}=await unprepared(1)
+  it('does not borrow a later volume measurement for an older mI',async()=>{
+    const {f}=await unprepared(1)
     // Block3 was not yet sampled. A later ordinary context at the SAME raw cut
-    // installs its true U member; old mI must not include that future basis.
+    // records its volume; old mI must not include that future basis.
     const end=f.session.append('user/message',createBlockEnd(readBlockTag(createBlockStart(3,Buffer.alloc(32,3).toString('base64url')))!),{surfaceOp:'append'});f.ordinary(end)
     sealBlock(f.db,{blockNumber:blockNumber(3),endEvent:end,history:{tokens:210000,anchorStartSeq:rawSeq(0),conversionBoundarySeq:rawCut(f.session.seq),anchorOffset:0}})
     f.ordinary(f.session.append('user/message',createBlockStart(4,Buffer.alloc(32,4).toString('base64url')),{surfaceOp:'append'}));f.user('protect block4')
@@ -122,12 +116,11 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
     expect(accepted.samples[0]!.basisActivityId).toBeGreaterThan(fixed.basisActivityId)
     const selected=vi.spyOn(selectedWaiting,'readSelectedWaitingSources')
     const observed=trace(f),source=capturePrecheckEconomics(f.db,input(f,before.contextMeasurementActivityId));observed.stop()
-    expect(source.rawEnd).toBe(fixed.rawEnd);expect(source.waiting.Hu.amount).toBe(0)
-    expect(summarize(observed.queries).unprepared[0]!.rows).toBe(numbers.length+1)
-    expect(summarize(observed.queries).hPredecessors.length).toBeGreaterThan(0)
-    expect(selected).toHaveBeenCalledTimes(1)
-    expect(selected.mock.calls[0]![3].map(interval=>interval.sample.blockNumber)).toEqual([1,...numbers])
-    expect(selected.mock.calls[0]![3].map(interval=>interval.sample.activityId)).not.toContain(accepted.samples[0]!.activityId)
+    expect(source.rawEnd).toBe(fixed.rawEnd)
+    expect(summarize(observed.queries).unprepared).toEqual([])
+    expect(summarize(observed.queries).hPredecessors).toEqual([])
+    expect(selected).not.toHaveBeenCalled()
+    expect(source.targets.map(t=>t.interval.sample.blockNumber)).toEqual([1])
   })
 
   it('uses actual candidate identities rather than a later complete sample and keeps a genuine signed subset exact',async()=>{
@@ -144,7 +137,7 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
     expect(()=>capturePrecheckEconomics(f.db,{...fixed,targets:current.samples.map(sample=>({blockNumber:sample.blockNumber,measurementActivityId:sample.activityId}))})).toThrow('selected current continuous sample')
   })
 
-  it('keeps late accepted old-basis context/samples legal while conservatively declining the whole-current proof',async()=>{
+  it('keeps late accepted old-basis context/samples legal while using the whole-current proof',async()=>{
     const {f,first}=await unprepared(1),held=captureContext(f.db,{rawEnd:rawCut(f.session.seq),blockNumbers:[]})
     f.foreground() // A genuine independent call advances the SQL tail without adding raw.
     const newer=f.measure(),late=acceptPrecheck(f.db,{context:{basisActivityId:held.basisActivityId,dependsOnActivityId:held.dependsOnActivityId!,inputTokens:70000,controlOverrides:null},
@@ -154,7 +147,7 @@ describe('proved whole-current precheck H without repeated U times G reads',()=>
     expect(late.samples[0]!.basisActivityId).toBe(held.basisActivityId);expect(late.samples[0]!.activityId).toBeGreaterThan(late.contextMeasurementActivityId)
     const selected=vi.spyOn(selectedWaiting,'readSelectedWaitingSources'),source=capturePrecheckEconomics(f.db,input(f,late.contextMeasurementActivityId))
     expect(source.context.basisActivityId).toBe(held.basisActivityId);expect(source.rawEnd).toBe(held.rawEnd)
-    expect(selected).toHaveBeenCalledTimes(1)
+    expect(selected).not.toHaveBeenCalled()
   })
 
   it('uses the existing E path on a fresh whole-current view, while a signed subset remains unknown with its original known subtotal',async()=>{

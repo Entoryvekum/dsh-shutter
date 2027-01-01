@@ -13,6 +13,8 @@ import type { DecisionPromptTarget } from './decision-prompt.js'
 
 const DecisionBatchSchema = z.strictObject({ decisions: z.array(z.unknown()) })
 
+export type DecisionProposal = DecisionChoice & { readonly text?: string }
+
 export interface DecodedDecisionResponse {
   readonly entries: readonly unknown[]
   readonly issue?: string
@@ -23,7 +25,7 @@ export interface DecodedDecisionResponse {
 export function acceptDecisionEntries(
   entries: readonly unknown[],
   targets: readonly DecisionPromptTarget[],
-  accepted: Map<number, DecisionChoice>,
+  accepted: Map<number, DecisionProposal>,
 ): readonly string[] {
   const counts = new Map<number, number>()
   for (const entry of entries) {
@@ -75,6 +77,7 @@ export function acceptDecisionEntries(
                 blockNumber: blockNumber(value.id),
                 hash: target.hash,
                 targetRepresentation: choice.representation,
+                ...(value.text === undefined ? {} : { text: value.text }),
                 retentionLevel: choice.rating.retentionLevel as 1 | 2 | 3 | 4,
               },
         ),

@@ -158,7 +158,7 @@ function receipt(database: DatabaseSync, basis: ActivityBasis): ActivityId | nul
     row.decisionId === null ||
     row.decisionKind !== 'decision' ||
     row.authorizedBlock === null ||
-    !['reduced', 'minimal', 'hidden'].includes(String(row.targetRepresentation))
+    !['reduced', 'minimal', 'distilled', 'hidden'].includes(String(row.targetRepresentation))
   )
     throw new Error('J reset lost its actual authorized replacement source')
   return activityId(integer(row.activityId))

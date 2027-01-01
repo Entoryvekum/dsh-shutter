@@ -12,8 +12,9 @@ import {
 } from '../src/maintenance/decision-response.js'
 
 const hash = Buffer.alloc(32, 1).toString('base64url')
-const target = { number: 1, hash, representation: 'raw' as const }
-const submission = (representation: 'raw' | 'reduced' | 'minimal' | 'hidden', level = 1) => ({
+const positions = { openBlock: 12, latestUserBlock: 9 }
+const target = { number: 1, hash, minimal: 'Keep the "limit" rule.\n中文', representation: 'raw' as const }
+const submission = (representation: 'raw' | 'reduced' | 'minimal' | 'distilled' | 'hidden', level = 1) => ({
   id: 1,
   hash: hash.slice(0, 8),
   representation,
@@ -26,19 +27,20 @@ describe('the current decision JSON grammar', () => {
     const authored = readFileSync(new URL('../prompt/decision.md', import.meta.url), 'utf8')
       .replaceAll('\r\n', '\n')
     const rated = { ...target, rating: { retentionLevel: 0 } }
-    const prompt = decisionPrompt([rated])
-    const expected = [{ id: 1, hash: hash.slice(0, 8), representation: 'raw' }]
-    expect(prompt).toBe(authored.replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(expected)))
+    const prompt = decisionPrompt([rated],positions)
+    const expected = [{ id: 1, hash: hash.slice(0, 8), representation: 'raw', minimal: target.minimal }]
+    expect(prompt).toBe(authored.replace('${JSON.stringify(positions)}',JSON.stringify(positions)).replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(expected)))
     expect(prompt).toContain('Each decision object must contain only these fields')
     expect(prompt).toContain('For `hidden`, omit `rating` entirely')
     expect(prompt).toContain('only the targets it requests')
     expect(prompt).toContain('Do not add comments, duplicate keys, trailing commas')
     const choices = prompt.split('\n').filter(line => line.startsWith('|') && !line.startsWith('| -'))
     expect(choices.map(row => row.split('|').slice(1, -1).map(cell => cell.trim()))).toEqual([
-      ['Current', 'Choose `raw`', 'Choose `reduced`', 'Choose `minimal`', 'Choose `hidden`'],
-      ['`raw`', 'L1–L4', 'L2–L4', '—', '—'],
-      ['`reduced`', '—', 'L2–L4', 'L3 or L4', 'No rating'],
-      ['`minimal`', '—', '—', 'L3 or L4', 'No rating'],
+      ['Current', 'Choose `raw`', 'Choose `reduced`', 'Choose `minimal`', 'Choose `distilled`', 'Choose `hidden`'],
+      ['`raw`', 'L1–L4', 'L2–L4', '—', '—', '—'],
+      ['`reduced`', '—', 'L2–L4', 'L3 or L4', '—', 'No rating'],
+      ['`minimal`', '—', '—', 'L3 or L4', 'L4', 'No rating'],
+      ['`distilled`', '—', '—', '—', 'L4', 'No rating'],
     ])
   })
   it('demonstrates renewal and one-step downgrades with valid ratings in the authored JSON example', () => {
@@ -47,8 +49,10 @@ describe('the current decision JSON grammar', () => {
       { number: 2, hash: 'EfGh5678', representation: 'reduced' },
       { number: 3, hash: 'IjKl9012', representation: 'reduced' },
       { number: 4, hash: 'MnOp3456', representation: 'minimal' },
+      { number: 5, hash: 'QrSt7890', representation: 'minimal' },
+      { number: 6, hash: 'UvWx1234', representation: 'distilled' },
     ] as const
-    const example = decisionPrompt(blocks).match(/```json\n([\s\S]*?)\n```/)![1]!
+    const example = decisionPrompt(blocks.map(b=>({...b,minimal:"memory"})),positions).match(/```json\n([\s\S]*?)\n```/)![1]!
     const { entries, issue } = readDecisionSubmissions([{ type: 'text', text: example }], false)
     expect(issue).toBeUndefined()
     expect(entries).toMatchObject([
@@ -56,10 +60,12 @@ describe('the current decision JSON grammar', () => {
       { id: 2, representation: 'reduced' },
       { id: 3, representation: 'minimal' },
       { id: 4, representation: 'hidden' },
+      { id: 5, representation: 'distilled', text: expect.any(String) },
+      { id: 6, representation: 'distilled' },
     ])
     const accepted = new Map()
     expect(acceptDecisionEntries(entries, blocks, accepted)).toEqual([])
-    expect(accepted.size).toBe(4)
+    expect(accepted.size).toBe(6)
   })
   it.each([0, 1, 2, 3, 4])('allows initial guidance L%i without mutating a lifecycle', (level) => {
     expect(BlockRatingSchema.parse({ retentionLevel: level })).toEqual({ retentionLevel: level })
@@ -91,7 +97,7 @@ describe('the current decision JSON grammar', () => {
         ).toThrow()
     },
   )
-  it('enforces all twelve transitions independently of the rating and next-tier estimate', () => {
+  it('enforces all twenty transitions independently of the rating and next-tier estimate', () => {
     expect(readDecisionRepresentation(submission('hidden'), 'minimal')).toEqual({
       representation: 'hidden',
     })
@@ -101,20 +107,37 @@ describe('the current decision JSON grammar', () => {
     const allowed = {
       raw: ['raw', 'reduced'],
       reduced: ['reduced', 'minimal', 'hidden'],
-      minimal: ['minimal', 'hidden'],
+      minimal: ['minimal', 'distilled', 'hidden'],
+      distilled: ['distilled', 'hidden'],
     }
-    for (const current of ['raw', 'reduced', 'minimal'] as const)
-      for (const selected of ['raw', 'reduced', 'minimal', 'hidden'] as const) {
-        const read = () => readDecisionRepresentation(submission(selected, 4), current)
+    for (const current of ['raw', 'reduced', 'minimal', 'distilled'] as const)
+      for (const selected of ['raw', 'reduced', 'minimal', 'distilled', 'hidden'] as const) {
+        const read = () => readDecisionRepresentation({ ...submission(selected, 4), ...(current === 'minimal' && selected === 'distilled' ? {text:'Rule'} : {}) }, current)
         if (!allowed[current].includes(selected))
-          expect(read).toThrow(current === 'raw' ? 'choose raw or reduced' : 'increase')
+          expect(read).toThrow(current === 'raw' ? 'choose raw or reduced' : selected === 'distilled' ? 'minimal' : 'increase')
         else expect(read().representation).toBe(selected)
       }
     expect(
-      ['raw', 'reduced', 'minimal'].map((value) =>
-        nextRepresentation(value as 'raw' | 'reduced' | 'minimal'),
+      ['raw', 'reduced', 'minimal', 'distilled'].map((value) =>
+        nextRepresentation(value as 'raw' | 'reduced' | 'minimal' | 'distilled'),
       ),
-    ).toEqual(['reduced', 'minimal', 'hidden'])
+    ).toEqual(['reduced', 'minimal', 'hidden', 'hidden'])
+  })
+  it('requires a well-formed lesson only on entry, preserves siblings and prohibits rewriting on renewal', () => {
+    const first = { ...target, representation: 'minimal' as const }
+    const second = { ...first, number: 2, representation: 'distilled' as const }
+    const proposal = submission('distilled', 4)
+    const text = 'Keep this rule.\n条件 "A"'
+    for (const invalid of [proposal, {...proposal,text:''}, {...proposal,text:'  \n'}, {...proposal,text:'\ud800'}, {...submission('distilled',3),text}]) {
+      const accepted = new Map()
+      expect(acceptDecisionEntries([invalid, {...proposal,id:2}], [first,second],accepted)).toHaveLength(1)
+      expect([...accepted.keys()]).toEqual([2])
+      expect(acceptDecisionEntries([{...proposal,text}],[first],accepted)).toEqual([])
+      expect(accepted.get(1).text).toBe(text)
+    }
+    for (const r of ['distilled','minimal','hidden'] as const)
+      expect(()=>readDecisionRepresentation({...submission(r,4),text},r==='distilled'?'distilled':'minimal')).toThrow()
+    expect(()=>readDecisionRepresentation(submission('distilled',3),'distilled')).toThrow()
   })
   it('preserves target identity and rejects duplicate JSON entries without losing other valid proposals', () => {
     const second = { ...target, number: 2, hash: Buffer.alloc(32, 2).toString('base64url') },
@@ -133,10 +156,10 @@ describe('the current decision JSON grammar', () => {
     expect(result.join(' ')).toContain('more than once')
     expect([...accepted.keys()]).toEqual([2])
     expect(accepted.get(2)).toMatchObject({ hash: second.hash })
-    const prompt = decisionPrompt([target, second])
+    const prompt = decisionPrompt([target, second],positions)
     expect(JSON.parse(prompt.trimEnd().split('\n').at(-1)!)).toEqual([
-      { id: 1, hash: hash.slice(0, 8), representation: 'raw' },
-      { id: 2, hash: second.hash.slice(0, 8), representation: 'raw' },
+      { id: 1, hash: hash.slice(0, 8), representation: 'raw', minimal: target.minimal },
+      { id: 2, hash: second.hash.slice(0, 8), representation: 'raw', minimal: target.minimal },
     ])
     expect(prompt).toContain('Return one JSON object containing only a `decisions` array.')
     expect(prompt).not.toContain('Call shutter_decide_block')

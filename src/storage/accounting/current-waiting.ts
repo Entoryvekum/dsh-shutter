@@ -28,11 +28,8 @@ export function readCurrentWaiting(
   const groups = prices.flatMap((price) =>
     price.tiers.map((tier) => {
       const group = readWaitingGroupTail(database, price, tier.tierOrdinal, basis)
-      if (
-        group.compressibleTokens !== statistics.compressibleTokens ||
-        group.unpreparedWaitingTokens !== statistics.unpreparedWaitingTokens
-      )
-        throw new Error('Current waiting group contradicts its source-owned Q/U')
+      if (group.compressibleTokens !== statistics.compressibleTokens)
+        throw new Error('Current waiting group contradicts its source-owned Q')
       return group
     }),
   )
@@ -46,7 +43,7 @@ export function readCurrentWaiting(
   if (exceptional !== undefined) {
     for (const row of database
       .prepare(
-        `SELECT sample.*,context.basisActivityId,block.candidateMeasurementActivityId,block.unpreparedMeasurementActivityId
+        `SELECT sample.*,context.basisActivityId,block.candidateMeasurementActivityId
       FROM economic_intervals AS interval ` +
           `LEFT JOIN block_measurements AS sample ON sample.activityId=interval.measurementActivityId
       LEFT JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId ` +
@@ -59,11 +56,8 @@ export function readCurrentWaiting(
       if (
         sample.activityId > basis ||
         sample.basisActivityId > basis ||
-        (prepared
-          ? row.unpreparedMeasurementActivityId !== null ||
-            integer(row.candidateMeasurementActivityId) !== sample.activityId
-          : row.candidateMeasurementActivityId !== null ||
-            integer(row.unpreparedMeasurementActivityId) !== sample.activityId)
+        !prepared ||
+        integer(row.candidateMeasurementActivityId) !== sample.activityId
       )
         throw new Error('Current exceptional waiting interval lost its actual member reference')
       intervals.push({ sample, exitActivityId: null })

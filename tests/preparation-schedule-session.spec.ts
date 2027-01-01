@@ -91,7 +91,7 @@ describe('automatic preparation by new unprepared volume rather than total activ
       expect(sealed[0]!.expiryActivityId).toBeNull()
       expect(pending.volume.pendingTokens).toBeGreaterThan(69000)
       expect(pending.volume.pendingTokens).toBeLessThan(71000)
-      expect(pending.statistics.unpreparedWaitingTokens).toBe(partial.volume.pendingTokens)
+      expect(pending.statistics.compressibleTokens).toBe(0)
       expect(pending.statistics.compressibleTokens).toBe(0)
       allow.resolve()
       await waitForExecution(second.promise, AbortSignal.timeout(10000))

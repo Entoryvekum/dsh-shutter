@@ -93,10 +93,10 @@ export async function decisionEconomicFixture(options: Parameters<typeof decisio
       f.db.prepare("INSERT INTO local_measurements(activityId,kind,dependsOnActivityId,basisActivityId,inputTokens,decisionTaskStartActivityId) VALUES (?,'plan',?,?,50,?)").run(plan, original.end.endActivityId, source.context.basisActivityId, original.started.taskStartActivityId)
       const decision = a('decision', original.started.taskStartActivityId)
       f.db.prepare('UPDATE decision_tasks SET endActivityId=? WHERE startActivityId=?').run(decision, original.started.taskStartActivityId)
-      f.db.prepare("INSERT INTO decisions(activityId,decisionKey,lowerTolerance,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule,netMeasurementActivityId) VALUES (?, ?,0.1,'unknown','unknown','unknown','unknown','unknown',?,?)")
+      f.db.prepare("INSERT INTO decisions(activityId,decisionKey,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule,netMeasurementActivityId) VALUES (?, ?,'unknown','unknown','unknown','unknown','unknown',?,?)")
         .run(decision, canonicalJson([source.sessionId, original.started.taskStartActivityId]), canonicalJson(['fixed-source-cache-v1', 'common-support-v1', 'token-quality-v1']), plan)
       for (const target of source.targets) {
-        f.db.prepare("INSERT INTO decision_choices VALUES (?,?,'hidden',NULL)").run(decision, target.choice.blockNumber)
+        f.db.prepare("INSERT INTO decision_choices VALUES (?,?,'hidden',NULL,NULL,NULL,NULL)").run(decision, target.choice.blockNumber)
         f.db.prepare('INSERT INTO authorized_applications VALUES (?,?)').run(decision, target.choice.blockNumber)
         f.db.prepare('INSERT INTO pending_applications VALUES (?,?)').run(decision, target.choice.blockNumber)
       }

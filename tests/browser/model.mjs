@@ -216,19 +216,20 @@ function maintenanceResponse(instruction, kind, settings) {
       const selected = settings.representation ?? 'next'
       const representation =
         selected === 'next'
-          ? { raw: 'reduced', reduced: 'minimal', minimal: 'hidden' }[target.representation]
+          ? { raw: 'reduced', reduced: 'minimal', minimal: 'hidden', distilled: 'hidden' }[target.representation]
           : selected === 'keep'
             ? target.representation
             : selected
-      if (!['raw', 'reduced', 'minimal', 'hidden'].includes(representation))
+      if (!['raw', 'reduced', 'minimal', 'distilled', 'hidden'].includes(representation))
         throw new TypeError('Unknown decision representation')
-      const minimum = { raw: 1, reduced: 2, minimal: 3, hidden: 1 }[representation]
+      const minimum = { raw: 1, reduced: 2, minimal: 3, distilled: 4, hidden: 1 }[representation]
       const level = integer(settings.level ?? minimum, 1, 'decision.level')
       if (level > 4) throw new TypeError('decision.level must be 1..4')
       return {
         id: target.id,
         hash: target.hash,
         representation,
+        ...(target.representation === 'minimal' && representation === 'distilled' ? { text: settings.lesson } : {}),
         ...(representation === 'hidden' ? {} : { rating: { retentionLevel: level } }),
       }
     }),

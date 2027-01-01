@@ -40,12 +40,11 @@ export interface SessionStatistics {
   readonly summarizedBlocks: number
   readonly reducedBlocks: number
   readonly minimalBlocks: number
+  readonly distilledBlocks: number
   readonly hiddenBlocks: number
   readonly completedCompressions: number
   /** Signed current known-candidate Q; never clamped at the measurement boundary. */
   readonly compressibleTokens: number
-  /** U1-W only: sum of max(0, raw-hidden) for unprotected unprepared intervals. */
-  readonly unpreparedWaitingTokens: number
 }
 
 export interface BlockSample {
@@ -57,6 +56,8 @@ export interface BlockSample {
   readonly sourceRepresentation: BlockRepresentation
   readonly rawContextTokens: number
   readonly reducedContextTokens: number | null
+  /** When the source is distilled, its actual context provides this length. */
+  readonly distilledContextTokens?: number | undefined
   readonly minimalContextTokens: number | null
   readonly hiddenContextTokens: number
   /** Independent prefix reading; this is never a cache coordinate in the full input. */
@@ -75,9 +76,7 @@ export interface WaitingGroupTail {
   readonly priceActivityId: ActivityId
   readonly tierOrdinal: number
   readonly compressibleTokens: number
-  readonly unpreparedWaitingTokens: number
   readonly compressibleTokenCalls: number
-  readonly unpreparedTokenCalls: number
 }
 
 /** An endpoint is an acceptance position, not necessarily a surviving activity FK after fork. */

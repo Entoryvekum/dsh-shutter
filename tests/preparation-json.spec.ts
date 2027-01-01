@@ -118,3 +118,29 @@ describe('normal-output JSON boundary', () => {
   })
 
 })
+
+it('resumes at a complete sibling after a missing end quote and tolerates an extra close between records', () => {
+  const input = '{"records":[{"kind":"reduced","block":1,"entries":['
+    + '{"source":"1.1","text":"missing end quote\n  },\n { "source": "1.2", "text":"intact"}]},\n},'
+    + '{"kind":"minimal","block":1,"text":"also intact"}]}'
+  expect(parsePreparationJson(input).records).toStrictEqual([
+    { kind: 'reduced', block: 1, entries: [{ source: '1.1', text: undefined }, { source: '1.2', text: 'intact' }] },
+    { kind: 'minimal', block: 1, text: 'also intact' },
+  ])
+})
+
+it('does not elevate an object under a malformed metadata key into a separate entry', () => {
+  const entry = '{"source":"1.1","text":"real","meta" {"source":"1.2","text":"nested"}}'
+  const parsed = parsePreparationJson('{"records":[{"kind":"reduced","block":1,"entries":[' + entry + ']}]}')
+  expect(parsed.records).toStrictEqual([{ kind: 'reduced', block: 1, entries: [{ source: '1.1', text: 'real' }] }])
+})
+
+it('keeps a reversed field order without treating the next record as an entry', () => {
+  const input = '{"records":[{"kind":"reduced","block":1,"entries":['
+    + '{"source":"1.1","text":"first"},},{"text":"second","source":"1.2"}},'
+    + '{"text":"brief","kind":"minimal","block":1}]}'
+  expect(parsePreparationJson(input).records).toStrictEqual([
+    { kind: 'reduced', block: 1, entries: [{ source: '1.1', text: 'first' }, { source: '1.2', text: 'second' }] },
+    { text: 'brief', kind: 'minimal', block: 1 },
+  ])
+})

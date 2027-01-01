@@ -368,8 +368,8 @@ describe('single public-prefix owned target recovery', () => {
         expect(material.root.enrollment.activityId).toBe(f.enrollment)
         expect(material.root.price.activityId).toBe(f.priceId)
         expect(material.root.price.rule.tiers).toEqual(f.source.price.tiers)
-        expect(material.root.zeroGroups.every(group => group.compressibleTokens === 0 && group.unpreparedWaitingTokens === 0
-          && group.compressibleTokenCalls === 0 && group.unpreparedTokenCalls === 0)).toBe(true)
+        expect(material.root.zeroGroups.every(group => group.compressibleTokens === 0
+          && group.compressibleTokenCalls === 0)).toBe(true)
       } finally { expect((await next.drain()).release).toBe('released') }
     } finally { await f.close() }
   })

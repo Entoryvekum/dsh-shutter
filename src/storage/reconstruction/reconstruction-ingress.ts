@@ -23,7 +23,7 @@ const encoded = z
       Buffer.from(value, 'base64url').toString('base64url') === value,
   )
 const status = z.enum(['known', 'not-applicable', 'unknown', 'approximate', 'omitted-positive'])
-const representation = z.enum(['raw', 'reduced', 'minimal', 'hidden'])
+const representation = z.enum(['raw', 'reduced', 'minimal', 'distilled', 'hidden'])
 const raw = z.strictObject({
   activityId: id,
   seq: count.max(Number.MAX_SAFE_INTEGER - 1),
@@ -63,6 +63,7 @@ const sample = z.strictObject({
   rawContextTokens: count,
   reducedContextTokens: nullableCount,
   minimalContextTokens: nullableCount,
+  distilledContextTokens: count.optional(),
   hiddenContextTokens: count,
   prefixContextTokens: count,
 })
@@ -115,6 +116,15 @@ const choice = z.union([
   z.strictObject({
     blockNumber: id,
     hash: encoded,
+    targetRepresentation: z.literal('distilled'),
+    retentionLevel: z.literal(4),
+    distillation: z
+      .strictObject({ payloadId: digest, contextTokens: count, hiddenTokens: count })
+      .optional(),
+  }),
+  z.strictObject({
+    blockNumber: id,
+    hash: encoded,
     targetRepresentation: z.literal('hidden'),
     retentionLevel: z.null(),
   }),
@@ -128,7 +138,6 @@ const choice = z.union([
 const amount = z.number().finite().nullable()
 const frozenDecision = z.strictObject({
   decisionKey: z.string().min(1),
-  lowerTolerance: z.number().finite().min(0).lt(1),
   Hkv: amount,
   Hquality: amount,
   J: amount,

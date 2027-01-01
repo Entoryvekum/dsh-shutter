@@ -313,7 +313,8 @@ function validateMeasurementSource(
       if (
         value.sample.activityId !== id ||
         (value.interval !== null &&
-          (value.interval.measurementActivityId !== id ||
+          (value.sample.ratingActivityId === null ||
+            value.interval.measurementActivityId !== id ||
             (value.interval.exitActivityId !== null && value.interval.exitActivityId < id)))
       )
         throw new TypeError('Interval source does not own its actual sample')

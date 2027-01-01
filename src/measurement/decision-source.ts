@@ -133,6 +133,7 @@ export function checkDecisionChoices(
             blockNumber: target.choice.blockNumber,
             targetRepresentation: target.choice.targetRepresentation,
             hash: target.choice.hash,
+            distilledText: target.choice.distillation?.text,
           }))
       : fixed.targets.map((target) => ({
           ...target,
@@ -152,6 +153,7 @@ export function checkDecisionChoices(
       target === undefined ||
       (target.hash !== undefined && target.hash !== choice.captured.block.hash) ||
       target.targetRepresentation !== choice.targetRepresentation ||
+      target.distilledText !== choice.distilledText ||
       target.interval.sample.blockNumber !== number ||
       target.interval.sample.sourceRepresentation !== choice.captured.block.representation
     ) {

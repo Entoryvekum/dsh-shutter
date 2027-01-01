@@ -138,7 +138,7 @@ describe('fixed ordinary-context execution target selections', () => {
     expect(results.map(batch => batch.sourceEndActivityId)).toEqual([13,14])
   })
 
-  it('uses 70K all-volume including protected blocks while only 20K unprepared waiting contributes, then reads no old missing/member history', async () => {
+  it('uses 70K all-volume including protected blocks without any economic contribution, then reads no old missing/member history', async () => {
     const f = await fixture({ count: 1 })
     for (let number = 2; number <= 4; number++) {
       const tag = createBlockStart(number, Buffer.alloc(32, number).toString('base64url'))
@@ -158,7 +158,7 @@ describe('fixed ordinary-context execution target selections', () => {
     const queries: string[] = [], prepare = f.db.prepare.bind(f.db)
     vi.spyOn(f.db, 'prepare').mockImplementation(sql => { queries.push(sql); return prepare(sql) })
     const ready = readPrecheckTargets(f.db, { contextMeasurementActivityId: first.contextMeasurementActivityId, purpose: 'samples' })
-    expect(ready).toMatchObject({ blocks: [], volume: { pendingTokens: 70000, pendingMeasurements: 0 }, statistics: { unpreparedWaitingTokens: 20000 } })
+    expect(ready).toMatchObject({ blocks: [], volume: { pendingTokens: 70000, pendingMeasurements: 0 }, statistics: { compressibleTokens: 60 } })
     const query = queries.find(sql => sql.includes('INDEXED BY blocks_missing_volume'))!, plan = prepare('EXPLAIN QUERY PLAN ' + query).all({ ':basis': fixed.basisActivityId }).map(row => String(row.detail)).join('\n')
     for (const index of ['blocks_missing_volume', 'blocks_unexpired', 'blocks_missing_candidate', 'block_measurements_complete']) expect(plan).toContain(index)
     expect(plan).not.toMatch(/SCAN block_measurements|SCAN blocks(?:$|\n)/)

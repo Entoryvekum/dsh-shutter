@@ -4,7 +4,7 @@ import { readCacheEconomics, type CacheRoute } from '../../src/economics/cache.j
 import { readSelectedWaitingAmounts } from '../../src/economics/history.js'
 import { activityBasis, activityId, blockNumber, routeId } from '../../src/storage/primitives.js'
 import { generator } from '../economic-reference.js'
-import { interval, price, sample, selectedGroups, settlements, unprepared } from './fixtures.js'
+import { interval, price, sample, selectedGroups, settlements } from './fixtures.js'
 
 const seeds = [1103, 5147, 8251, 27183]
 const rules = [1, 2, 1].map((route, index) =>
@@ -37,17 +37,14 @@ it.each(seeds)(
       const blocks = Array.from({ length: 12 }, (_, index) => {
         const entry = 10 + random(80)
         const saving = random(101) - 35
-        const prepared = random(3) !== 0
         const fields = {
           blockNumber: blockNumber(index + 1),
           activityId: activityId(150 + index),
           contextMeasurementActivityId: activityId(110 + index),
           basisActivityId: activityBasis(entry),
         }
-        const measurement = prepared
-          ? sample({ ...fields, rawContextTokens: 900 + saving })
-          : unprepared({ ...fields, rawContextTokens: 800 + saving })
-        return { entry, saving, prepared, member: interval(measurement) }
+        const measurement = sample({ ...fields, rawContextTokens: 900 + saving })
+        return { entry, saving, member: interval(measurement) }
       })
       for (const cut of [30, 49, 68, 87, 104]) {
         const selected = blocks.filter((b) => b.entry <= cut && random(4) !== 0)
@@ -62,18 +59,14 @@ it.each(seeds)(
         })
         // No ordinals or aggregate counters in the reference. Charge each
         // eligible call once, even if the measurement arrived after this cut.
-        let known = 0,
-          estimated = 0
+        let known = 0
         for (const call of calls)
           for (const block of selected) {
             if (call.event <= block.entry || call.event > cut) continue
             const fee = block.saving * call.rule.tiers[call.tier]!.hitPrice
-            if (block.prepared) known += fee
-            else if (fee > 0) estimated += fee
+            known += fee
           }
-        expect([actual.Hkv.amount, actual.Hu.amount], JSON.stringify({ seed, trial, cut })).toEqual(
-          [known, estimated],
-        )
+        expect(actual.Hkv.amount, JSON.stringify({ seed, trial, cut })).toEqual(known)
       }
     }
   },

@@ -167,8 +167,6 @@ export function readWaitingGroupTail(
     priceActivityId: price.activityId,
     tierOrdinal: tier,
     compressibleTokens: signedInteger(tail.compressibleTokens),
-    unpreparedWaitingTokens: integer(tail.unpreparedWaitingTokens),
     compressibleTokenCalls: signedInteger(tail.compressibleTokenCalls),
-    unpreparedTokenCalls: integer(tail.unpreparedTokenCalls),
   }
 }

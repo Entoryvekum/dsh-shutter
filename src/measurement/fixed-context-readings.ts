@@ -1,3 +1,4 @@
+import { validRecordedChoice } from '../maintenance/block.js'
 import { isDenseArray } from '../validation.js'
 import type { FixedContextPlanReading } from './fixed-context-types.js'
 import type { Message, RequestMessage } from '@deepseek-ai/dsh-llm'
@@ -83,6 +84,7 @@ export interface FixedBlockReadings {
 export interface FixedContextPlanChoice {
   readonly captured: CapturedBlock
   readonly targetRepresentation: Exclude<BlockRepresentation, 'raw'>
+  readonly distilledText?: string
   readonly prepared: PreparedBlockText | null
 }
 export interface FixedContextPlanInput extends Omit<FixedBlockReadingsInput, 'targets'> {
@@ -395,8 +397,8 @@ export function validatePreparedBlockText(
 /** Temporary hypothetical RequestMessage only: no DSH/event/activity identity is allocated. */
 function summaryMessage(
   captured: CapturedBlock,
-  representation: 'reduced' | 'minimal',
-  prepared: PreparedBlockText,
+  representation: 'reduced' | 'minimal' | 'distilled',
+  body: string,
 ): RequestMessage {
   const block = captured.block
   const identity = `${block.blockNumber}|${block.hash!.slice(0, 8)}|${representation}`
@@ -405,7 +407,7 @@ function summaryMessage(
     content: [
       {
         type: 'text',
-        text: `<shutter_block_start:${identity}>\n${prepared[representation]}\n<shutter_block_end:${identity}>`,
+        text: `<shutter_block_start:${identity}>\n${body}\n<shutter_block_end:${identity}>`,
       },
     ],
   }
@@ -546,7 +548,7 @@ interface BlockInspectionRow {
   readonly blockNumber: BlockReading['blockNumber']
   readonly ratingActivityId: BlockReading['ratingActivityId']
   readonly sourceRepresentation: BlockRepresentation
-  readonly ids: Record<BlockRepresentation, string | null>
+  readonly ids: Record<Exclude<BlockRepresentation, 'distilled'>, string | null>
 }
 
 /** Pure interpretation of the original inspection/prefix results; no IO or fact is added. */
@@ -625,7 +627,7 @@ export function measureFixedBlockReadings(
         throw new Error(
           'Current raw must use its already fixed surface, not a second raw projection',
         )
-      const ids: Record<BlockRepresentation, string | null> = {
+      const ids: Record<Exclude<BlockRepresentation, 'distilled'>, string | null> = {
         raw: null,
         reduced: null,
         minimal: null,
@@ -643,7 +645,7 @@ export function measureFixedBlockReadings(
             ? rawMessages(captured, target.rawModelNodes)
             : representation === 'hidden'
               ? []
-              : [summaryMessage(captured, representation, prepared!)]
+              : [summaryMessage(captured, representation, prepared![representation])]
         const id = `block-${block.blockNumber}-${representation}`
         ids[representation] = id
         inputs.push(hypothesisInput(id, replace(fixed.context, range, messages)))
@@ -678,6 +680,65 @@ export function measureFixedBlockReadings(
   return operation(result, [inspection, ...prefixes])
 }
 
+function distilledBody(choice: FixedContextPlanChoice): string {
+  const body = choice.distilledText
+  if (choice.captured.block.representation !== 'minimal' || !body?.trim() || !body.isWellFormed())
+    throw new Error('Invalid minimal to distilled proposal')
+  return body
+}
+
+/** Read each new proposal and its hidden baseline on the same unmodified decision I.
+ * Pure inspection outside Ordered. Reused precheck proposals never pass through here. */
+export function measureDistillations(
+  input: FixedContextPlanInput,
+  planTokens: number,
+  sameContextHidden: ReadonlyMap<number, number>,
+  meter: ContextMeter,
+  signal: AbortSignal,
+) {
+  const choices = input.choices.filter((choice) => choice.targetRepresentation === 'distilled')
+  const fixed = fixedInput(
+    input,
+    choices.map((choice) => choice.captured),
+  )
+  const lengths = new Map<string, number>()
+  const inputs: MeterInspectionInput[] = []
+  for (const [index, choice] of choices.entries()) {
+    const range = fixed.ranges[index]!
+    const number = range.blockNumber
+    // Only a singleton downgrade is identical to the whole plan. A hidden
+    // baseline is reusable only with the same ordinary context measurement.
+    if (input.choices.length === 1) lengths.set('distilled-' + number, planTokens)
+    else {
+      const message = summaryMessage(choice.captured, 'distilled', distilledBody(choice))
+      inputs.push(hypothesisInput('distilled-' + number, replace(fixed.context, range, [message])))
+    }
+    const hidden = sameContextHidden.get(number)
+    if (hidden !== undefined) lengths.set('hidden-' + number, hidden)
+    else inputs.push(hypothesisInput('hidden-' + number, replace(fixed.context, range, [])))
+  }
+  const collect = () =>
+    new Map(
+      choices.map((choice) => {
+        const number = choice.captured.block.blockNumber
+        const contextTokens = lengths.get('distilled-' + number)
+        const hiddenTokens = lengths.get('hidden-' + number)
+        if (contextTokens === undefined || hiddenTokens === undefined)
+          throw new Error('Missing distilled measurement')
+        return [number, { text: distilledBody(choice), contextTokens, hiddenTokens }]
+      }),
+    )
+  if (!inputs.length) return operation(Promise.resolve(collect()), [])
+  const inspection = meter.inspect({ inputs, comparisons: [] }, signal)
+  return operation(
+    inspection.then((result) => {
+      for (const item of result.inputs) lengths.set(item.id, item.inputTokens)
+      return collect()
+    }),
+    [inspection],
+  )
+}
+
 /** Read the actual whole-batch plan against the same fixed I. This does not resample old candidates,
  * authorize their choices, adopt before, or infer net/p from an additive block sample. After shared
  * projection/source validation, choices cost O(D log D) to order and O(N + chosen text) to splice;
@@ -699,13 +760,15 @@ export function inspectFixedContextPlan(
     )
     const context = original.context
     if (context === undefined) throw new Error('Fixed original input unexpectedly became a prefix')
-    const representations = ['raw', 'reduced', 'minimal', 'hidden']
     const changes = input.choices
       .map((choice, index) => {
         if (
-          representations.indexOf(choice.targetRepresentation) <=
-            representations.indexOf(choice.captured.block.representation) ||
-          !representations.includes(choice.targetRepresentation)
+          choice.targetRepresentation === choice.captured.block.representation ||
+          !validRecordedChoice(
+            choice.captured.block.representation,
+            choice.targetRepresentation,
+            choice.distilledText !== undefined,
+          )
         )
           throw new Error('A plan choice must strictly downgrade its fixed source')
         const prepared = validatePreparedBlockText(
@@ -720,7 +783,15 @@ export function inspectFixedContextPlan(
           messages:
             choice.targetRepresentation === 'hidden'
               ? []
-              : [summaryMessage(choice.captured, choice.targetRepresentation, prepared)],
+              : [
+                  summaryMessage(
+                    choice.captured,
+                    choice.targetRepresentation,
+                    choice.targetRepresentation === 'distilled'
+                      ? distilledBody(choice)
+                      : prepared[choice.targetRepresentation],
+                  ),
+                ],
         }
       })
       .sort((a, b) => a.indices[0]! - b.indices[0]!)

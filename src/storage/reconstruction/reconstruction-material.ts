@@ -40,6 +40,10 @@ export function readReconstructionPayloadIds(
       case 'foreground-request-start':
         if (fact.inputOverridePayloadId !== null) addresses.add(fact.inputOverridePayloadId)
         break
+      case 'decision':
+        for (const choice of fact.choices)
+          if (choice.distillation) addresses.add(choice.distillation.payloadId)
+        break
       case 'summary-batch-start':
         addresses.add(fact.instructionPayloadId)
         break

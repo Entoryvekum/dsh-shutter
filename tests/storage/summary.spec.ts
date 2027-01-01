@@ -101,18 +101,18 @@ describe('complete summary actual source transactions',()=>{
     expect(f.db.prepare('SELECT foregroundHistoryMeasurementActivityId FROM block_ratings WHERE blockNumber=1').get()!.foregroundHistoryMeasurementActivityId).toBe(BigInt(f.seals[1]!.foregroundHistoryMeasurementActivityId))
   })
 
-  it('removes signed protected volume and only completed unknown intervals without clearing another member history',async()=>{
+  it('removes only the completed signed volume without starting waiting',async()=>{
     const f=await fixture(3,1)
     const readings=[{number:1,raw:10,hidden:30},{number:2,raw:60,hidden:20},{number:3,raw:100,hidden:60}].map(value=>({blockNumber:blockNumber(value.number),sourceRepresentation:'raw' as const,ratingActivityId:null,rawContextTokens:value.raw,reducedContextTokens:null,minimalContextTokens:null,hiddenContextTokens:value.hidden,prefixContextTokens:0}))
     acceptPrecheck(f.db,f.input(readings));const before=f.settlement(),batch=f.begin();f.complete(batch)
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:40n,pendingMeasurements:0n})
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(40n)
-    expect(f.db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!.unpreparedTokenCalls).toBe(40n)
-    expect(f.db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history WHERE activityId=?').get(before.endActivityId)!.unpreparedTokenCalls).toBe(80n)
+    expect(f.db.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
+    expect(f.db.prepare('SELECT compressibleTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!.compressibleTokenCalls).toBe(0n)
+    expect(f.db.prepare('SELECT compressibleTokenCalls FROM foreground_waiting_history WHERE activityId=?').get(before.endActivityId)!.compressibleTokenCalls).toBe(0n)
     f.settlement()
-    expect(f.db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!.unpreparedTokenCalls).toBe(80n)
-    const pending=f.db.prepare('SELECT volumeMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number IN (1,2)').all()
-    expect(pending.every(row=>row.volumeMeasurementActivityId===null&&row.unpreparedMeasurementActivityId===null)).toBe(true)
+    expect(f.db.prepare('SELECT compressibleTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!.compressibleTokenCalls).toBe(0n)
+    const pending=f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number IN (1,2)').all()
+    expect(pending.every(row=>row.volumeMeasurementActivityId===null)).toBe(true)
   })
 
   it('retains actual diagnostic validations while rejecting failed, unterminated and cross-task accepted output',async()=>{
@@ -164,7 +164,7 @@ describe('complete summary actual source transactions',()=>{
     const late=acceptPrecheck(f.db,old)
     expect(late.acceptance.samples).toHaveLength(1);expect(late.acceptance.intervals).toEqual([])
     expect(f.db.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:0n,pendingMeasurements:0n})
-    expect(f.db.prepare('SELECT unpreparedMeasurementActivityId,volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({unpreparedMeasurementActivityId:null,volumeMeasurementActivityId:null})
+    expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get()).toEqual({volumeMeasurementActivityId:null})
   })
 
   it('fails promised source corruption instead of repairing or reinterpreting it as an unprepared retry',async()=>{

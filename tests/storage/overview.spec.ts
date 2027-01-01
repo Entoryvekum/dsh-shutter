@@ -20,7 +20,7 @@ const usage = { uncachedInput: 180, cacheRead: 10, cacheWrite: 10, output: 7 }
 describe('one consistent source-backed overview', () => {
   it('reads a managed file-backed empty inventory and all adopted tiers as known empty groups, with no defined ratio', async () => {
     const f = await fixture(), value = readOverview(f.db)
-    expect(value.statistics).toEqual({ sealedBlocks: 0, summarizedBlocks: 0, reducedBlocks: 0, minimalBlocks: 0, hiddenBlocks: 0, completedCompressions: 0, compressibleTokens: 0, unpreparedWaitingTokens: 0 })
+    expect(value.statistics).toEqual({ sealedBlocks: 0, summarizedBlocks: 0, reducedBlocks: 0, minimalBlocks: 0, distilledBlocks: 0, hiddenBlocks: 0, completedCompressions: 0, compressibleTokens: 0 })
     expect(value.rawBlocks).toBe(0); expect(value.volume).toEqual({ pendingTokens: 0, pendingMeasurements: 0 })
     expect(value.counts).toEqual([]); expect(value.local.groups).toHaveLength(2); expect(value.provider.groups).toHaveLength(2)
     expect(value.local.groups.every(group => group.entryActivityId === null)).toBe(true)
@@ -65,7 +65,7 @@ describe('one consistent source-backed overview', () => {
     expect(f.db.prepare('SELECT hasBillingEvidence FROM foreground_settlements').get()!.hasBillingEvidence).toBe(0n)
   })
 
-  it('preserves signed volume and Q/U semantics without asking for block bodies or inventing missing measurements', async () => {
+  it('preserves signed volume and Q semantics without asking for block bodies or inventing missing measurements', async () => {
     const f = await fixture(), seal = f.sealed(), before = readOverview(f.db)
     expect(before.statistics.sealedBlocks).toBe(1); expect(before.rawBlocks).toBe(1)
     expect(before.volume).toEqual({ pendingTokens: 0, pendingMeasurements: 1 })
@@ -75,7 +75,7 @@ describe('one consistent source-backed overview', () => {
         rawContextTokens: 90, reducedContextTokens: null, minimalContextTokens: null, hiddenContextTokens: 100, prefixContextTokens: 0 }] })
     const after = readOverview(f.db)
     expect(after.volume).toEqual({ pendingTokens: -10, pendingMeasurements: 0 })
-    expect(after.statistics.unpreparedWaitingTokens).toBe(0)
+    expect(after.statistics.compressibleTokens).toBe(0)
     expect(after.statistics.compressibleTokens).toBe(0)
   })
 

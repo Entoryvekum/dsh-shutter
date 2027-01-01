@@ -47,7 +47,7 @@ DSH 0.4 通过 `dsh-session-store` 提供 sessions，通过 `dsh-session-data-pe
 
 Cordis 等待 dshHomePath 服务就绪。首次异步安装前固定 dshHomePath('shutter') 返回的数据根，按存储合同规范为物理根。之后改变工作目录、安装目录或目录解析服务，不改变本次接入使用的根。
 
-入口只接受 ui、meter、search、reasoningEffortMapping、rolloverPrices 和 rolloverTolerance。先核对宿主目录，再校验配置和原生程序路径字段。价格和容差沿用各自的业务校验。未知字段在安装资源前报错，包括 storageRoot。
+入口只接受 ui、meter、search、reasoningEffortMapping、rolloverPrices 和 rolloverTolerance。先核对宿主目录，再校验配置和原生程序路径字段。rolloverTolerance 只接受 upper，值须为有限非负数，省略整项时默认为 0.1。未知字段在安装资源前报错，包括 storageRoot。
 
 先同步安装请求barriers及Session通知，再枚举现有Agent。同步通知立即绑定具体Session、原seq、首输入及实际调用来源，异步接受不得按ID或“最近调用”补猜。
 

@@ -61,7 +61,7 @@ function unknownEnd(f: ReturnType<typeof fixture>, call: CallStart) {
 }
 
 /** Complete classified predecessors for the local-length consistency boundary. There are no
- * active economic members, so this typed end's P/V increments are the actual known zeros.
+ * active economic members, so this typed end's P increments are the actual known zeros.
  * This remains a controlled Finish counterpart, never a second production writer. */
 function classifiedEnd(f: ReturnType<typeof fixture>, call: CallStart, tier: number) {
   return transaction(f.db, true, () => {
@@ -73,7 +73,7 @@ function classifiedEnd(f: ReturnType<typeof fixture>, call: CallStart, tier: num
       ordinal('routeEvidenceOrdinal', 'AND routeId=?', [call.routeId]), ordinal('priceEvidenceOrdinal', 'AND priceActivityId=?', [call.originalPriceActivityId]),
       ordinal('groupEvidenceOrdinal', 'AND priceActivityId=? AND tierOrdinal=?', [call.originalPriceActivityId, tier]))
     const tail = f.db.prepare('SELECT * FROM foreground_waiting_history WHERE priceActivityId=? AND tierOrdinal=? ORDER BY activityId DESC LIMIT 1').get(call.originalPriceActivityId, tier)!
-    f.db.prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,0,0,?,?)').run(raw.activityId, call.routeId, call.originalPriceActivityId, tier, tail.compressibleTokenCalls!, tail.unpreparedTokenCalls!)
+    f.db.prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,0,?)').run(raw.activityId, call.routeId, call.originalPriceActivityId, tier, tail.compressibleTokenCalls!)
     f.db.prepare("UPDATE foreground_requests SET endActivityId=?,endKind='committed',endPullObserved=1 WHERE startActivityId=?").run(raw.activityId, call.startActivityId)
     f.db.prepare("UPDATE call_accounting_counts SET openCalls=openCalls-1 WHERE routeId=? AND purpose='foreground'").run(call.routeId)
     for (const calculator of ['local', 'provider']) f.db.prepare('INSERT INTO pending_call_calculations VALUES (?,?)').run(call.startActivityId, calculator)

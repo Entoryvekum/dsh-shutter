@@ -17,7 +17,7 @@ function choose(f: Fixture, representation: (block: number) => 'raw' | 'reduced'
         const value = JSON.parse(chunk.block.text) as { decisions: { id: number; hash: string }[] }
         const decisions = value.decisions.map(target => {
           const selected = representation(target.id)
-          return { ...target, representation: selected, rating: { retentionLevel: selected === 'reduced' ? 3 : 1 } }
+          return { id:target.id,hash:target.hash, representation: selected, rating: { retentionLevel: selected === 'reduced' ? 3 : 1 } }
         })
         yield { ...chunk, block: { ...chunk.block, text: JSON.stringify({ decisions }) } }
       } else yield chunk

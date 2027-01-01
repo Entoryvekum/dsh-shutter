@@ -249,9 +249,11 @@ function validateRawReceipt(index: SelectionIndex, fact: Fact<'raw-event'>): voi
       choice.targetRepresentation !== 'hidden' &&
       selectedPayload(
         index,
-        choice.targetRepresentation === 'reduced'
-          ? result.reducedPayloadId
-          : result.minimalPayloadId,
+        choice.targetRepresentation === 'distilled'
+          ? choice.distillation!.payloadId
+          : choice.targetRepresentation === 'reduced'
+            ? result.reducedPayloadId
+            : result.minimalPayloadId,
       ) !== carrier.text
     )
       throw new Error('Receipt changed its immutable summary body')

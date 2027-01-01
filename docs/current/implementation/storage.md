@@ -27,6 +27,8 @@ activities.kind 是封闭枚举。真实调用/任务 end 的 resultOf 指其真
 | 当前读数与统计 | blocks、context/quality当前引用、quality_usage_totals、八维统计、账单前缀和完整性 | 与来源事实同事务；普通消费者不重扫历史 |
 | 静默与恢复 | maintenance 指令及唯一 resumesActivityId | checkpoint后完整指令事务；UNIQUE保证同一silence仅一次成功resume |
 
+提炼正文沿 `decision_choices.distilledPayloadId` 引用不可变正文载荷，身份由决策和块共同确定。`distilledContextTokens` 和 `distilledHiddenTokens` 分别记录该块改为提炼正文和隐藏时的完整输入长度。这三列只在 minimal 降为 distilled 时一起写入，原样续期时均为空。对应的[单块测量](measurement.md#2-固定实际输入与编码)引用该次决策固定的普通 context，与正文同事务接受。未授权的提案也保留原依据。`summary_results` 仍只保存后台生成的两档正文及其审计。读取已采用的 distilled 时，沿该块对应的 `replacement_receipts` 追溯实际应用的选择，不按块号取最近一次提案。提炼与其他降级共用授权、待办、替换及统计事务。
+
 精确列/外键/部分索引的实现落点是 `src/storage/core/schema.ts`、`schema-business.ts`，DTO按 accounting/maintenance/reconstruction/reads 归属。表名清单是关系导航，不能免除对应模块的来源规则；派生引用清除不删除不可变样本或历史账单。块 Raw 的展示不借用等待/体量指针。
 
 ## 3. 文件身份与打开模式

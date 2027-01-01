@@ -445,7 +445,8 @@ export class ApplicationDriver {
     const ids = [
       ...new Set(
         ordered.flatMap(({ target }) =>
-          target.choice.targetRepresentation === 'hidden'
+          target.choice.targetRepresentation === 'hidden' ||
+          target.choice.targetRepresentation === 'distilled'
             ? []
             : [
                 target.choice.targetRepresentation === 'reduced'
@@ -469,11 +470,13 @@ export class ApplicationDriver {
       const body =
         representation === 'hidden'
           ? null
-          : text.get(
-              representation === 'reduced'
-                ? target.summary.reducedPayloadId
-                : target.summary.minimalPayloadId,
-            )
+          : representation === 'distilled'
+            ? target.choice.distillation?.text
+            : text.get(
+                representation === 'reduced'
+                  ? target.summary.reducedPayloadId
+                  : target.summary.minimalPayloadId,
+              )
       if (body !== null && (typeof body !== 'string' || !body.isWellFormed()))
         throw new Error('Application lost its immutable prepared text')
       const ready = Promise.withResolvers<AfterReading | null>()

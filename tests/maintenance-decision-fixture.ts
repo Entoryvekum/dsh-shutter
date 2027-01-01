@@ -120,7 +120,7 @@ export async function maintenanceDecisionFixture(config:{count?:number;force?:bo
     const run=(signal=new AbortController().signal,observe?:(runner:MaintenanceRunner)=>void|Promise<void>)=>intake.withApplicationSource(async()=>original,async(_first,at)=>{
       const runner:MaintenanceRunner=new MaintenanceRunner({ctx:host.ctx,binding,meter,sourceAt:at,readLiveReferences:()=>[runner]})
       await observe?.(runner)
-      return runner.runDecision(task.taskStartActivityId,original,{route:{provider:'startup-test',model:'fixed'},price,controls:{...controls,system:'Independent actual decision call control'}},0.1,signal)
+      return runner.runDecision(task.taskStartActivityId,original,{route:{provider:'startup-test',model:'fixed'},price,controls:{...controls,system:'Independent actual decision call control'}},signal)
     })
     return{...host,handle,binding,owner,intake,meter,paths,original,task,accepted,price,controls,commits,faults,preparationRequests,run,close,
       sql<T>(read:(database:DatabaseSync)=>T):T{const db=new DatabaseSync(paths.databasePath,{readOnly:true});try{return read(db)}finally{db.close()}}}

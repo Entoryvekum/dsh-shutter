@@ -36,6 +36,7 @@ export interface StatusBlock {
   readonly lifecycle: StatusLifecycle | undefined
   readonly rawTokens: number | undefined
   readonly reducedTokens: number | undefined
+  readonly distilledTokens: number | undefined
   readonly minimalTokens: number | undefined
   readonly sample: BlockSample | null
 }
@@ -93,6 +94,9 @@ export function projectStatusBlock(
     rawTokens: raw === null ? undefined : difference(raw.rawContextTokens, raw.hiddenContextTokens),
     reducedTokens:
       full === null ? undefined : difference(full.reducedContextTokens!, full.hiddenContextTokens),
+    distilledTokens: block.distillation
+      ? difference(block.distillation.contextTokens, block.distillation.hiddenTokens)
+      : undefined,
     minimalTokens:
       full === null ? undefined : difference(full.minimalContextTokens!, full.hiddenContextTokens),
     sample: raw,

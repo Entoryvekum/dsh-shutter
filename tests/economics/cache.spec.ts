@@ -259,3 +259,20 @@ describe('cache source contract damage', () => {
     expect(() => readCacheEconomics(fixed({ routes: [route({ price: price({ routeId: routeId(2) }) })] }))).toThrow('route or fixed view')
   })
 })
+
+it('uses the signed decision-context reduction only for uncached minimal to distilled', () => {
+  const minimal = sample({ sourceRepresentation: 'minimal' })
+  const proposed = target({ sample: minimal, targetRepresentation: 'distilled' })
+  const cold = route({ alternatives: [reference(200)] })
+  for (const reduction of [-27, 0, 31]) {
+    const targets = [{ ...proposed, distilledReduction: reduction }]
+    expect(readCacheEconomics(fixed({ targets, routes: [cold] })).Bnow.amount).toBe(0.75 * reduction)
+    expect(readCacheEconomics(fixed({ targets })).Bnow.amount).toBe(0)
+  }
+  expect(() => readCacheEconomics(fixed({ targets: [proposed] }))).toThrow(/decision-context/)
+  expect(() => readCacheEconomics(fixed({ targets: [{...proposed, sample:sample(), distilledReduction:30}] }))).toThrow()
+  expect(() => readCacheEconomics(fixed({ targets: [target({distilledReduction:30})] }))).toThrow()
+  const adopted = sample({ sourceRepresentation:'distilled', distilledContextTokens: 807 })
+  const hidden = target({ sample: adopted, targetRepresentation:'hidden' })
+  expect(readCacheEconomics(fixed({ targets:[hidden], routes:[cold] })).Bnow.amount).toBe(7 * 0.75)
+})

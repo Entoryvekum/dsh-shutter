@@ -28,7 +28,7 @@ export interface ReadArchiveSelection {
         readonly kind: 'fetch'
         readonly number?: BlockNumber
         readonly hash?: string
-        readonly detail: 'raw' | 'reduced' | 'minimal'
+        readonly detail: 'raw' | 'reduced' | 'minimal' | 'distilled'
       }
     | { readonly kind: 'search'; readonly indexed: readonly ArchiveIndexIdentity[] }
 }
@@ -42,6 +42,7 @@ export interface ArchiveBlock extends ArchiveIndexIdentity {
   readonly startRaw: RawRef
   readonly endRaw: RawRef
   readonly representation: BlockRepresentation
+  readonly distilledPayloadId?: string
   readonly summary: PreparedSummaryReference | null
   readonly sources: ArchiveOriginalSources
 }

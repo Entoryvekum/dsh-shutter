@@ -86,21 +86,17 @@ describe('explicit maintenance retry in a real request', () => {
       expect(sampled).toBeDefined()
       expect(sampled.sample).not.toBeNull(); expect(sampled.summary).toBeNull()
       expect(sampled.sample!.rawContextTokens - sampled.sample!.hiddenContextTokens).toBeGreaterThan(6000)
-      expect(sampled.unpreparedMeasurementActivityId).not.toBeNull()
+      expect(sampled.volumeMeasurementActivityId).not.toBeNull()
       expect(sampled.protection.latestUserInputActivityId).toBeNull()
       release.resolve()
       await vi.waitFor(async () => { expect((await f.overview()).maintenance.mode).toBe('silenced') })
       const silencedAt = (await f.overview()).maintenance.instruction!.activityId
       f.setHook(undefined)
-      // This real large foreground call itself settles while silenced. A second
-      // unrelated foreground call is unnecessary to accrue the original u's Hu.
       f.selectModel('cheap'); await f.generate('backlog '.repeat(60000))
-      expect((await f.overview()).waiting.Hu.amount).toBeGreaterThan(0)
       await f.generate('seal the accumulated source')
       const blocks = (await f.blocks()).filter(block => block.sealActivityId !== null)
       expect(blocks.length).toBeGreaterThan(2)
       expect(blocks.find(block => block.blockNumber === sampled.blockNumber)!.volumeMeasurementActivityId).toBe(sampled.volumeMeasurementActivityId)
-      expect(blocks.find(block => block.blockNumber === sampled.blockNumber)!.unpreparedMeasurementActivityId).toBe(sampled.unpreparedMeasurementActivityId)
       expect((await f.overview()).volume.pendingTokens).toBeGreaterThanOrEqual(64000)
       const foreground = f.adapter.requests.length
       comparisons = 0
@@ -139,12 +135,9 @@ describe('explicit maintenance retry in a real request', () => {
       await f.stop()
       const db = await maintenanceReadDatabase(f)
       try {
-        const interval = db.prepare(`SELECT membership.measurementActivityId,membership.exitActivityId,sample.blockNumber,sample.contextMeasurementActivityId,context.basisActivityId
-          FROM economic_intervals AS membership JOIN block_measurements AS sample ON sample.activityId=membership.measurementActivityId
-          JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId WHERE membership.measurementActivityId=?`).get(sampled.unpreparedMeasurementActivityId!)!
-        expect(interval.exitActivityId).toBe(BigInt(completed[1]!.endActivityId!))
+        expect(db.prepare('SELECT 1 FROM economic_intervals WHERE measurementActivityId=?').get(sampled.volumeMeasurementActivityId!)).toBeUndefined()
         const settlements = db.prepare('SELECT eventActivityId,priceActivityId,tierOrdinal,hasBillingEvidence FROM foreground_settlements WHERE eventActivityId>? AND eventActivityId<? ORDER BY eventActivityId')
-          .all(sampled.unpreparedMeasurementActivityId!, completed[0]!.endActivityId!)
+          .all(sampled.volumeMeasurementActivityId!, completed[0]!.endActivityId!)
         expect(settlements.length).toBeGreaterThan(0)
         expect(settlements.every(row => row.hasBillingEvidence === 1n && row.priceActivityId !== null && row.tierOrdinal !== null)).toBe(true)
         expect(settlements.some(row => typeof row.eventActivityId === 'bigint' && row.eventActivityId > BigInt(silencedAt))).toBe(true)
@@ -254,12 +247,12 @@ describe('explicit maintenance retry in a real request', () => {
     } finally { await f.dispose() }
   })
 
-  it('runs one decision before sending after recovery and assesses the same block on the next request', async () => {
+  it('runs one decision before sending after recovery and waits for the retry threshold on the remaining block', async () => {
     const f = await fixture({ fixedCost: 20000, seedRepetitions: 900 })
     try {
       await f.seed(2); await silence(f, 'decision')
       // Accrue enough to admit both candidates together, but not the second on its own.
-      for (let i = 0; i < 5 && ((await f.overview()).waiting.Hkv.amount ?? 0) <= 18000; i++)
+      for (let i = 0; i < 5 && ((await f.overview()).waiting.Hkv.amount ?? 0) <= 20000; i++)
         await f.generate('real foreground waiting after the prepared candidates were installed')
       const [first, second] = await f.blocks()
       const prior = second!
@@ -313,9 +306,16 @@ describe('explicit maintenance retry in a real request', () => {
       expect(resume.kind).toBe('resume')
       expect(task.endActivityId!).toBeLessThan(resume.activityId)
       f.setHook(undefined)
+      let extra = 0
+      while ((await f.overview()).waiting.Hkv.amount! <= 22000 && extra < 5) {
+        await f.generate('Keep waiting for the retry threshold')
+        await f.settleForeground(f.agent)
+        expect(f.ctx.shutterUI.snapshot().footers.find(row => row.owner === f.agent.id)?.comparison?.threshold).toBe(22000)
+        extra++
+      }
       await f.generate('A new request reassesses the same eligible block')
-      expect(f.trace.slice(before)).toEqual(['decision', 'foreground', 'decision', 'foreground'])
-      expect(f.adapter.requests).toHaveLength(foreground + 2)
+      expect(f.trace.slice(before)).toEqual(['decision', 'foreground', ...Array(extra).fill('foreground'), 'decision', 'foreground'])
+      expect(f.adapter.requests).toHaveLength(foreground + extra + 2)
       expect((await f.blocks())[1]!.representation).toBe('reduced')
       await f.stop()
       // The first decision had positive net savings but insufficient benefit for its subset.

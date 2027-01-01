@@ -72,7 +72,7 @@ it.for(['unchanged', 'renewal', 'reference'] as const)('keeps final decision com
           return peer.runDecision(task.taskStartActivityId, f.original, {
             route: { provider: 'startup-test', model: 'fixed' }, price: f.price,
             controls: { ...f.controls, system: 'Independent real renewal source' },
-          }, 0.1, f.binding.signal)
+          }, f.binding.signal)
         },
       )
       expect(renewed).not.toBeNull()

@@ -682,7 +682,11 @@ export class SessionSourceIntake implements ForegroundSessionSource {
       blocks.flatMap((block) =>
         block.summary === null
           ? []
-          : [block.summary.reducedPayloadId, block.summary.minimalPayloadId],
+          : [
+              block.summary.reducedPayloadId,
+              block.summary.minimalPayloadId,
+              ...(block.distilledPayloadId === undefined ? [] : [block.distilledPayloadId]),
+            ],
       ),
     )
     const reads: Promise<readonly PayloadValue[]>[] = []

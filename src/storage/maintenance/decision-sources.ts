@@ -3,6 +3,7 @@ import {
   minimumDecisionLevel,
   nextRepresentation,
   representationRank,
+  validRecordedChoice,
 } from '../../maintenance/block.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { validateBlockSample } from '../../economics/volume.js'
@@ -29,6 +30,8 @@ import type {
   DecisionLiveReference,
   ReadDecisionTaskSource,
 } from './maintenance-types.js'
+import { economicCount as count } from '../accounting/economic-readings.js'
+import { readDistillation } from './distillation.js'
 import type { EconomicInterval } from '../accounting/economic-model.js'
 
 /** Read prior decisions once per set. Only an uninterrupted candidate sample can
@@ -39,22 +42,38 @@ export function plannedDowngrades<T extends { readonly interval: EconomicInterva
   candidates: readonly T[],
 ) {
   const remaining = new Set(candidates.map(({ interval }) => interval.sample.activityId))
-  const previous = new Map<number, string>()
+  const previous = new Map<
+    number,
+    { target: string; distilledText?: string; distilledReduction?: number }
+  >()
   let first = basis
   for (const id of remaining) first = Math.min(first, id)
   if (first < basis) {
-    const rows = database.prepare(`SELECT target.measurementActivityId, choice.targetRepresentation
+    const rows =
+      database.prepare(`SELECT target.measurementActivityId, choice.*, context.inputTokens AS sourceTokens
       FROM decision_choices AS choice
       JOIN activities AS result ON result.activityId=choice.decisionActivityId
       JOIN decision_task_targets AS target ON target.taskStartActivityId=result.resultOfActivityId
         AND target.blockNumber=choice.blockNumber
+      JOIN decision_tasks AS task ON task.startActivityId=target.taskStartActivityId
+      JOIN local_measurements AS context ON context.activityId=task.contextMeasurementActivityId
       WHERE choice.decisionActivityId>? AND choice.decisionActivityId<=?
         AND NOT EXISTS (SELECT 1 FROM authorized_applications AS auth
           WHERE auth.decisionActivityId=choice.decisionActivityId AND auth.blockNumber=choice.blockNumber)
       ORDER BY choice.decisionActivityId DESC`)
     for (const row of rows.iterate(first, basis)) {
       const id = activityId(integer(row.measurementActivityId))
-      if (remaining.delete(id)) previous.set(id, text(row.targetRepresentation))
+      if (remaining.delete(id)) {
+        const target = text(row.targetRepresentation)
+        if (target === 'distilled') {
+          const item = readDistillation(database, row)
+          previous.set(id, {
+            target,
+            distilledText: item.text,
+            distilledReduction: integer(row.sourceTokens) - item.contextTokens,
+          })
+        } else previous.set(id, { target })
+      }
       if (remaining.size === 0) break
     }
   }
@@ -62,15 +81,19 @@ export function plannedDowngrades<T extends { readonly interval: EconomicInterva
     const sample = candidate.interval.sample
     const source = sample.sourceRepresentation
     if (source === 'hidden') throw new Error('Hidden block remained a visible candidate')
-    const targetRepresentation = previous.get(sample.activityId) ?? nextRepresentation(source)
+    const { target: targetRepresentation, ...proposal } = previous.get(sample.activityId) ?? {
+      target: nextRepresentation(source),
+    }
     if (
       (targetRepresentation !== 'reduced' &&
         targetRepresentation !== 'minimal' &&
+        targetRepresentation !== 'distilled' &&
         targetRepresentation !== 'hidden') ||
-      representationRank[targetRepresentation] >= representationRank[source]
+      representationRank[targetRepresentation] >= representationRank[source] ||
+      !validRecordedChoice(source, targetRepresentation, proposal.distilledText !== undefined)
     )
       throw new Error('Historical choice conflicts with its continuous candidate')
-    return { ...candidate, targetRepresentation } as const
+    return { ...candidate, targetRepresentation, ...proposal } as const
   })
 }
 
@@ -296,7 +319,25 @@ export function prepareDecisionTaskSource(
     throw new TypeError('Decision source requires a complete nonempty choice set')
   const seen = new Set<number>()
   for (const choice of input.choices) {
-    exact(choice, 'blockNumber,hash,retentionLevel,targetRepresentation')
+    const item = choice.distillation
+    exact(
+      choice,
+      item === undefined
+        ? 'blockNumber,hash,retentionLevel,targetRepresentation'
+        : 'blockNumber,distillation,hash,retentionLevel,targetRepresentation',
+    )
+    if (item !== undefined) {
+      exact(item, 'contextTokens,hiddenTokens,text')
+      if (
+        choice.targetRepresentation !== 'distilled' ||
+        typeof item.text !== 'string' ||
+        !item.text.trim() ||
+        !item.text.isWellFormed()
+      )
+        throw new TypeError('Invalid distillation')
+      count(item.contextTokens)
+      count(item.hiddenTokens)
+    }
     blockNumber(choice.blockNumber)
     if (seen.has(choice.blockNumber)) throw new TypeError('Decision choices repeat a target')
     seen.add(choice.blockNumber)
@@ -309,7 +350,7 @@ export function prepareDecisionTaskSource(
     if (choice.targetRepresentation === 'hidden') {
       if (choice.retentionLevel !== null) throw new TypeError('Hidden choices cannot have a rating')
     } else if (
-      !['raw', 'reduced', 'minimal'].includes(choice.targetRepresentation) ||
+      !['raw', 'reduced', 'minimal', 'distilled'].includes(choice.targetRepresentation) ||
       typeof choice.retentionLevel !== 'number' ||
       !Number.isInteger(choice.retentionLevel) ||
       choice.retentionLevel < 1 ||
@@ -501,6 +542,18 @@ function readDecisionCompletionTargets(
       choice.targetRepresentation,
     )
     if (issue) throw new DomainCommandRejected(issue)
+    if (
+      (choice.distillation !== undefined) !==
+      (accepted.interval.sample.sourceRepresentation === 'minimal' &&
+        choice.targetRepresentation === 'distilled')
+    )
+      throw new DomainCommandRejected('Only minimal to distilled requires a new measured text')
+    if (
+      choice.distillation &&
+      accepted.interval.sample.contextMeasurementActivityId === fixed.context.activityId &&
+      choice.distillation.hiddenTokens !== accepted.interval.sample.hiddenContextTokens
+    )
+      throw new DomainCommandRejected('Distillation changed its same-context hidden measurement')
     // Only new choices use the current minima. Replaying a completed task reads its original ratings.
     if (
       choice.targetRepresentation !== 'hidden' &&

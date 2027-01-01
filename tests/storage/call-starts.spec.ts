@@ -107,12 +107,12 @@ describe('actual call-start original-price transaction',()=>{
     db.prepare('INSERT INTO price_adoptions VALUES (?,1,1,NULL)').run(corrupt)
     expect(()=>readPriceRule(db,activityId(corrupt))).toThrow('complete dense tier array')
   })
-  it('seeds every genuinely new price group with existing signed Q and unprepared U but zero original-group P/V',()=>{
+  it('seeds every genuinely new price group with existing signed Q but zero original-group P',()=>{
     const {db,input}=fixture()
-    db.exec('UPDATE session_statistics SET compressibleTokens=-500,unpreparedWaitingTokens=20')
+    db.exec('UPDATE session_statistics SET compressibleTokens=-500')
     const accepted=beginForegroundCall(db,{...input,price:{fixedCost:1,tiers:[...rule().tiers,{tierOrdinal:1,lowerBoundTokens:100,hitPrice:0.2,missPrice:0.4,outputPrice:0.5}]}})
-    expect(db.prepare('SELECT compressibleTokens,unpreparedWaitingTokens,compressibleTokenCalls,unpreparedTokenCalls FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY tierOrdinal').all(accepted.originalPriceActivityId))
-      .toEqual(Array(2).fill({compressibleTokens:-500n,unpreparedWaitingTokens:20n,compressibleTokenCalls:0n,unpreparedTokenCalls:0n}))
+    expect(db.prepare('SELECT compressibleTokens,compressibleTokenCalls FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY tierOrdinal').all(accepted.originalPriceActivityId))
+      .toEqual(Array(2).fill({compressibleTokens:-500n,compressibleTokenCalls:0n}))
     expect(db.prepare('SELECT COUNT(*) n FROM foreground_settlements').get()!.n).toBe(0n)
   })
   it('stores only the real root and additional repair parts while retries retain distinct calls and fees',()=>{

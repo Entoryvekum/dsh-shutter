@@ -56,7 +56,7 @@ export function preparePrecheck(original: AcceptPrecheck): AcceptPrecheck {
     blockNumber(block.blockNumber)
     if (numbers.has(block.blockNumber)) throw new TypeError('Precheck repeats a block identity')
     numbers.add(block.blockNumber)
-    if (!['raw', 'reduced', 'minimal', 'hidden'].includes(block.sourceRepresentation))
+    if (!['raw', 'reduced', 'minimal', 'distilled', 'hidden'].includes(block.sourceRepresentation))
       throw new TypeError('Invalid fixed block source representation')
     for (const value of [
       block.rawContextTokens,
@@ -99,6 +99,7 @@ function representation(
   if (
     row.targetRepresentation !== 'reduced' &&
     row.targetRepresentation !== 'minimal' &&
+    row.targetRepresentation !== 'distilled' &&
     row.targetRepresentation !== 'hidden'
   )
     throw new Error('Historical receipt has no complete target choice')
@@ -340,6 +341,7 @@ function acceptSample(
   reading: BlockReading,
   contextId: ActivityId,
   basis: number,
+  inputTokens: number,
 ): { sample: BlockSample; created: boolean } {
   validateSampleInputSource(database, reading, basis)
   const old = database
@@ -394,6 +396,9 @@ function acceptSample(
   return {
     sample: {
       ...reading,
+      ...(reading.sourceRepresentation === 'distilled'
+        ? { distilledContextTokens: inputTokens }
+        : {}),
       activityId: id,
       contextMeasurementActivityId: contextId,
       basisActivityId: activityBasis(basis),
@@ -501,13 +506,19 @@ export function acceptPrecheck(
     const samples: BlockSample[] = []
     const intervals: EconomicInterval[] = []
     for (const reading of input.blocks) {
-      const { sample, created } = acceptSample(database, reading, contextId, basis)
+      const { sample, created } = acceptSample(
+        database,
+        reading,
+        contextId,
+        basis,
+        input.context.inputTokens,
+      )
       samples.push(sample)
       const block = database
         .prepare('SELECT * FROM blocks WHERE number=?')
         .get(reading.blockNumber)!
       if (created) projectFirstPreparationVolume(database, sample.activityId)
-      const old = block.candidateMeasurementActivityId ?? block.unpreparedMeasurementActivityId
+      const old = block.candidateMeasurementActivityId
       const currentRating =
         block.currentRatingActivityId === null
           ? null
@@ -521,21 +532,19 @@ export function acceptPrecheck(
           .get(integer(block.expiryActivityId), reading.blockNumber, currentRating) === undefined
       )
         throw new Error('Current expiry has no matching actual rating source')
-      const unprepared = reading.reducedContextTokens === null
       const eligible =
         block.representation !== 'hidden' &&
         !protectedDuring!(reading.blockNumber) &&
-        (unprepared
-          ? block.summaryActivityId === null
-          : block.summaryActivityId !== null &&
-            currentRating === reading.ratingActivityId &&
-            block.expiryActivityId !== null)
+        reading.reducedContextTokens !== null &&
+        block.summaryActivityId !== null &&
+        currentRating === reading.ratingActivityId &&
+        block.expiryActivityId !== null
       // validateSampleInputSource proved the real historical rating/representation. A later
       // legitimate renewal/downgrade does not corrupt that reading; eligible=false keeps the
       // old result out of current membership while retaining its immutable measurement fact.
       if (eligible && old === null && created) {
         const changes = new WaitingChanges(database, sample.activityId)
-        changes.install(reading.blockNumber, sample.activityId, unprepared)
+        changes.install(reading.blockNumber, sample.activityId)
         changes.save()
         intervals.push({ sample, exitActivityId: null })
       } else if (old !== null && integer(old) === sample.activityId) {

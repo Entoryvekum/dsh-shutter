@@ -14,13 +14,13 @@
 | 推理档位 | 映射只影响本地计量。未配置且本地不认识的合法档位按 `high` 计量。历史调用保留当时的计量档位 | [推理档位的本地计量](modules/measurement.md#21-推理档位的本地计量) |
 | 原文与块 | DSH 原文为权威；开放块原文经路由修正后严格超过 6,000 token 且工具边界允许才封块；真实 start 建立不可变块身份；end 不证明 seal，start/end 不合并 | [原文、Block与生命周期](modules/context-blocks.md) |
 | end/start 间隙 | 当前拒绝 end 后、下一真实 start 前任何角色的 append-origin 正文；迟到 start 不修复。合法 end-only 可补既定 seal/start | [原文、Block与生命周期](modules/context-blocks.md) |
-| 评级 | 初次 raw L0—L4；决策按选定表示核验，raw L1—L4、reduced L2—L4、minimal L3—L4、hidden 无评级。期限 0/4K/32K/128K/384K | [原文、Block与生命周期](modules/context-blocks.md) |
+| 评级 | 初次 raw L0—L4；决策按选定表示核验，raw L1—L4、reduced L2—L4、minimal L3—L4、distilled 固定 L4、hidden 无评级。期限 0/4K/32K/128K/384K | [原文、Block与生命周期](modules/context-blocks.md) |
+| 提炼 | 只有已采用的 minimal 可在决策中降为 distilled，也可续期或直接隐藏。distilled 只能原样续期或隐藏，每块最多实际采用一次提炼结果 | [压缩决策](modules/maintenance.md#5-压缩决策的完整选择) |
 | 时钟与保护 | 年龄沿原始前台历史，不沿 active 长度；到期不因小幅回落撤销。最近真实用户块与未闭工具范围分别保护 | [原文、Block与生命周期](modules/context-blocks.md) |
-| 样本 | 完整输入下测各表示差额；有符号贡献不截零。统计成员引用不是 Block 测量存在的依据；完整四档优先，真正缺样本保持未知 | [Block计量](modules/context-blocks.md#7-不同表示的token计量与数据归属)；[详情展示](modules/queries-ui.md#3-block详情) |
-| U1-W | 仅无保护未摘要等待使用 max(0,raw−hidden)；同一区间入退、迟到补扣及 fork 沿同一原 u；不宣称严格收益上界 | [经济调度与成本模型](modules/economics.md) |
+| 样本 | 完整输入下测各表示差额；有符号贡献不截零。统计成员引用不是 Block 测量存在的依据；摘要后测四档，提炼回收量按写出正文时的决策固定输入测定，缺样本保持未知 | [Block计量](modules/context-blocks.md#7-不同表示的token计量与数据归属)；[详情展示](modules/queries-ui.md#3-block详情) |
 | U1-V | 全部待摘要体量用每块首次固定未摘要样本的有符号 raw−hidden 总和，含保护块、缺测先补；允许负贡献推迟准入 | [经济调度与成本模型](modules/economics.md) |
 | 准备准入 | 首次完整输入≥64K，后续按封块顺序累计本批体量≥64K。含保护块，整块入队，单会话串行接续 | [经济调度与成本模型](modules/economics.md) |
-| 经济阈值 | 暂不启用上阈值。确定收益严格超过下阈值才进入自动决策，健康摘要不阻止已有候选决策 | [经济调度与成本模型](modules/economics.md) |
+| 经济阈值 | 自动预检与最终授权均要求收益严格超过成本。正净缩减的自动方案经济否决后，仅预检增加上容差，整批压缩完成后恢复，健康摘要不阻止已有候选决策 | [经济调度与成本模型](modules/economics.md) |
 | 价格与费用 | 采用原价是历史事实；local/provider 独立，未知不填零，不按新价重算历史；无真实 start 关联不能证明原价 | [计量与价格](modules/measurement.md) |
 | provider usage | 前台沿 DSH raw 顶层 usage，缺失才沿内嵌流最后 usage；维护沿公开流最后 usage；合法 usage 的省略 cache 字段为0，整份缺失仍未知 | [计量与价格](modules/measurement.md) |
 | H/J/B/K | H 不随更深选择追溯放大；J 用共同支持区间，真实 receipt 重置J周期，不清其它合法H；B保留，K只计本次拟用路由，明确无缓存时损失项为零、固定费仍保留。各路由独立保存参考，切回重算，不加其他路由潜在损失 | [经济调度与成本模型](modules/economics.md) |

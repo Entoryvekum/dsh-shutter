@@ -1,3 +1,4 @@
+import type { StoredDistillation } from '../maintenance/block-types.js'
 import type { RequestControlOverrides } from '../../call/request-controls.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {
@@ -81,7 +82,6 @@ export type StoredInputPart = { readonly ordinal: number } & (
 )
 export interface FrozenDecisionSource {
   readonly decisionKey: string
-  readonly lowerTolerance: number
   readonly Hkv: number | null
   readonly Hquality: number | null
   readonly J: number | null
@@ -233,7 +233,7 @@ export type ReconstructionFact =
   | (SourceActivity<'decision'> & {
       readonly taskStartActivityId: ActivityId
       readonly record: FrozenDecisionSource
-      readonly choices: readonly DecisionChoice[]
+      readonly choices: readonly DecisionChoice<StoredDistillation>[]
       readonly authorizedBlockNumbers: readonly BlockNumber[]
       readonly cacheEvidence: readonly DecisionCacheEvidenceSource[]
       readonly tierTerms: readonly DecisionTierTermSource[]

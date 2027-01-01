@@ -3,9 +3,13 @@ import type { ReadMaintenanceResponse } from '../../maintenance/maintenance-resp
 import { equal } from './selection-material.js'
 import type { Fact } from './selection-material.js'
 import type { SelectionIndex } from './selection-index.js'
-import { selectedParent, selectedRoute, selectedPrice } from './selection-sources.js'
-
-const levels = ['raw', 'reduced', 'minimal', 'hidden']
+import { validRecordedChoice } from '../../maintenance/block.js'
+import {
+  selectedPayload,
+  selectedParent,
+  selectedRoute,
+  selectedPrice,
+} from './selection-sources.js'
 
 /** Authenticate this retained decision-task-start group against the same immutable selected set. */
 export function validateDecisionTaskStart(
@@ -96,9 +100,23 @@ function validateDecisionChoices(index: SelectionIndex, fact: Fact<'decision'>) 
     const sample = selectedParent(index, target.measurementActivityId, ['block-measurement']).sample
     if (
       starts.get(choice.blockNumber)?.hash !== choice.hash ||
-      levels.indexOf(choice.targetRepresentation) < levels.indexOf(sample.sourceRepresentation)
+      !validRecordedChoice(
+        sample.sourceRepresentation,
+        choice.targetRepresentation,
+        choice.distillation !== undefined,
+      )
     )
       throw new Error('Decision changed its original block identity/downgrade direction')
+    if (choice.distillation) {
+      if (
+        sample.contextMeasurementActivityId === task.contextMeasurementActivityId &&
+        choice.distillation.hiddenTokens !== sample.hiddenContextTokens
+      )
+        throw new Error('Distillation changed its same-context hidden measurement')
+      const body = selectedPayload(index, choice.distillation.payloadId)
+      if (typeof body !== 'string' || !body.trim() || !body.isWellFormed())
+        throw new Error('Decision lost its distilled text')
+    }
     if (choice.targetRepresentation !== sample.sourceRepresentation) D.add(choice.blockNumber)
     else {
       renewed.add(choice.blockNumber)
@@ -156,6 +174,10 @@ function validateDecisionPlan(
       ['local-measurement'],
       id,
     ).measurement
+    const proposal =
+      D.size === 1 ? fact.choices.find((choice) => choice.distillation)?.distillation : undefined
+    if (proposal && proposal.contextTokens !== plan.inputTokens)
+      throw new Error('Single distillation disagrees with its whole plan')
     if (
       plan.decisionTaskStartActivityId !== task.activityId ||
       plan.basisActivityId !==

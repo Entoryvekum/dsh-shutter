@@ -69,7 +69,7 @@ export function formatCallDetailsMarkdown(detail: CallDetails): string {
       '',
       `#### 已接受决定 d${decision.activityId}`,
       '',
-      `永久 key ${decision.decisionKey}；force ${decision.force}；容差 ${decision.lowerTolerance}；modelRule ${decision.modelRule}`,
+      `永久 key ${decision.decisionKey}；force ${decision.force}；modelRule ${decision.modelRule}`,
       '',
       '| 冻结项 | 原持久状态 | 原金额 |',
       '| :--- | :--- | :--- |',
@@ -102,7 +102,13 @@ export function formatCallDetailsMarkdown(detail: CallDetails): string {
   return output.join('\n')
 }
 
-const representation = { raw: '原文', reduced: 'reduced', minimal: 'minimal', hidden: '已隐藏' }
+const representation = {
+  raw: '原文',
+  reduced: 'reduced',
+  minimal: 'minimal',
+  distilled: 'distilled',
+  hidden: '已隐藏',
+}
 type Block = ShutterStatus['blocks']['blocks'][number]
 
 function blockRow(
@@ -128,7 +134,7 @@ function blockRow(
       ? [`${block.protection.openToolCallIds.length} 个工具调用未结束`]
       : []),
   ].join('、')
-  return `| ${view.number} | ${view.prepared ? '是' : '否'} | ${representation[view.representation]} | ${retention} | ${view.rawTokens ?? pending} | ${view.reducedTokens ?? summary} | ${view.minimalTokens ?? summary} | ${protection || '无'} |`
+  return `| ${view.number} | ${view.prepared ? '是' : '否'} | ${representation[view.representation]} | ${retention} | ${view.rawTokens ?? pending} | ${view.reducedTokens ?? summary} | ${view.minimalTokens ?? summary} | ${view.distilledTokens ?? (view.representation === 'distilled' ? '未测量' : '未提炼')} | ${protection || '无'} |`
 }
 
 function blockSection(blocks: ShutterStatus['blocks'], continued = false) {
@@ -137,8 +143,8 @@ function blockSection(blocks: ShutterStatus['blocks'], continued = false) {
     '',
     '长度以 token 计，表示测量时该块在完整请求中占用的空间。受保护的块即使到期也会保留。',
     '',
-    '| 块号 | 已摘要 | 当前内容 | 保留期 | 原文长度 | reduced 长度 | minimal 长度 | 保护原因 |',
-    '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+    '| 块号 | 已摘要 | 当前内容 | 保留期 | 原文长度 | reduced 长度 | minimal 长度 | distilled 长度 | 保护原因 |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     ...blocks.blocks.map((block) =>
       blockRow(block, blocks.foregroundHistory, blocks.tokenCorrection),
     ),
@@ -278,9 +284,9 @@ export function formatStatusMarkdown(status: ShutterStatus): string {
     '',
     '### 等待摘要与压缩',
     '',
-    `待摘要的块已测得 ${overview.volume.pendingTokens} token，另有 ${overview.volume.pendingMeasurements} 块未测量。其中参与等待估算的内容为 ${overview.statistics.unpreparedWaitingTokens} token。`,
+    `待摘要的块已测得 ${overview.volume.pendingTokens} token，另有 ${overview.volume.pendingMeasurements} 块未测量。`,
     '',
-    `已到期块的等待成本为 ${formatEconomicAmount(overview.waiting.Hkv)}，待摘要块的预计等待成本为 ${formatEconomicAmount(overview.waiting.Hu)}。这两项用于估计压缩收益，不额外收费。`,
+    `已到期块的等待成本为 ${formatEconomicAmount(overview.waiting.Hkv)}。这项用于估计压缩收益，不额外收费。`,
     '',
     '### 当前对话范围内的摘要任务',
     '',

@@ -22,6 +22,8 @@
 
 维护响应保存streamOutcome、assembledResponse、replayMessage、retainedToolCalls，只保存自己公开收到的材料。校验依真实call end，部分、拒绝和重批次记录都不表示完整摘要。单元编号和覆盖偏差只记诊断。普通补交缺少真实回放时，保留校验后报告任务失败。
 
+[摘要解析器](../../../src/maintenance/preparation-json.ts) 对完整回复先做词法检查和严格 JSON 解析。受损回复保留诊断，用容器栈区分 records、单条记录、entries 和单个条目。只有直接子对象能成为记录或条目，嵌套元数据不参与拼接。局部闭合符有误时只检查相邻对象的直接字段。正文含未转义换行、字段值受损或同一对象内重名字段有歧义时，将对应值留作不可读，交给原有核验流程。解析不修改原始响应。
+
 截断续写在任务内逐块比较合并后的可读结果。新取得详细摘要、紧凑摘要、评级、新增或改写的条目正文以及完整块都可推动续写。仅身份或重复值不推动续写，整批重做清空比较依据。每次校验和费用独立保留。
 
 原版 DSH 可能在信号取消时将独立供应商错误也包装成 aborted。只有本地信号已经取消、结束原因为 aborted 且错误码为 ABORTED（不区分大小写），这条结束消息才不另记为模型失败。已发出的迭代和归还仍须完成，独立异常仍然报告。
@@ -30,7 +32,7 @@
 
 模型只提供块号。程序从固定目标取得8位hash前缀，写入审计首条记录。审计载荷严格按 `reduced`、`minimal`、`rating` 保存三条记录，三者块号一致。正文接受、重建与 Fork 共用同一校验，按保存的条目顺序重放并核对结果和目标身份。数据库表结构不变，旧审计格式不再接受。
 
-完整结果必须覆盖固定目标，reduced/minimal/审核材料、初次评级、验证引用、summary end在同一接受事务落地；同时退出未摘要等待、扣首次固定体量或缺测数、更新块/计数。晚到旧测量保留事实而不重装已经退出的成员。部分结果不能让一个块先宣布完成。
+完整结果必须覆盖固定目标，reduced/minimal/审核材料、初次评级、验证引用、summary end在同一接受事务落地；同时扣首次固定体量或缺测数、更新块/计数。晚到旧测量保留事实而不重装已经退出的成员。部分结果不能让一个块先宣布完成。
 
 ## 2. 决策固定点与授权
 
@@ -38,15 +40,25 @@
 
 遇到格式错误或截断JSON时，仅从已完整闭合的数组项恢复可解析条目，供同一任务暂存；残缺项不补造。已接受项保持不变，下一请求只要求缺失或被拒绝的选择。同一任务累积的选择覆盖全部目标后才进入完整选择接受。PTC返回`run_code`等真实工具调用时，保存其原始响应事实但不执行；本轮已解码的有效JSON项仍按自身结构核验，修复请求回到固定根输入，不把程序调用回放成决策。
 
-决策 start 固定本轮上下文、当前完整合法目标及其原样本。`readDecisionPreparationTargets` 核对原评级与样本的关联后，只向提示词传递块号、完整 hash 和当前表示。模型收到的目标项为 `id`、8位前缀 `hash` 和 `representation`。
+决策 start 固定本轮上下文、当前完整合法目标及其原样本。`readDecisionPreparationTargets` 核对原评级与样本的关联，沿原始捕获或晚到摘要的不可变载荷读取 minimal 并验证哈希。模型收到 `id`、8 位前缀 `hash`、`representation` 和 `minimal`，不接收原评级。`openBlock` 取固定 rawEnd 内的开放块，`latestUserBlock` 取同一切点内最后一条 user_inputs 经 raw_events、block_sources 对应的块。无对应位置时传 null。
 
-新决策允许续期和四种降级，即 raw → reduced、reduced → minimal、reduced → hidden、minimal → hidden。自动和手动决策都不得跳过 raw 的首次改写，禁止提高详细程度。按目标表示核验新评级，续期和降级遵守同一范围。raw 为 L1—L4，reduced 为 L2—L4，minimal 为 L3—L4，hidden 禁止携带 rating。L0 仅用于初次 raw 评级。
+自动和手动决策共用[表示转换表](../design.md#6-生命周期)。新选项沿用 `representation` 和 `rating`，进入或续期 distilled 只接受 L4。hidden 禁止携带 rating，L0 仅用于初次 raw 评级。
+
+从 minimal 降为 distilled 时必须提交 `text`，值为非空、非纯空白的合法 Unicode 字符串。其他操作禁止携带该字段，包括 distilled 续期。下面的选择把第 50 块从 minimal 降为 distilled。
+
+```json
+{"id":50,"hash":"IjKl9012","representation":"distilled","rating":{"retentionLevel":4},"text":"本项目的检查脚本按指定顺序编译。依赖尚未纳入默认构建时，把它列在引用它的模块之前。"}
+```
+
+正文与目标身份作为一个选择暂存和补交。程序校验结构与来源，知识是否忠实、条件是否完整由提示词约束并通过样例评估。
 
 `readDecisionRepresentation` 在暂存前逐项核验，违规时反馈块号和可选范围。`readDecisionTaskSource` 在经济计算和新决策接受前，以固定样本的源表示复核同一套转换与评级规则。已完成决策的幂等重放、授权接续、历史读取及重建沿用原选择和真实评级，不按当前规则重判。
 
 全续期D为空只提交完整choices和续期/区间退出，经济not-applicable；不要求plan/before/pending/completion。D非空时在同一固定上下文构造完整plan，实际net必须严格为正；沿最终D重算H、共同区间J、B/K和质量，决策调用带来的缓存预热也纳入接受位置的证据。
 
 plan依task、真实响应end和choices，不反等尚未存在的decisions行。plan、choices、原经济证据、续期、永久authorized_applications与pending_applications一笔接受。经济拒绝仍保留模型结果，不产生永久授权或假pending。force未知K不填0、不新增手动拒绝门槛，其他硬资格/耗尽/net保持。
+
+新提炼正文和对应测量随完整决策原子接受。重放同一决策须核对正文一致。应用时沿授权的决策和块定位正文，核对替换载体中的表示、正文与授权一致后接受回执。续期只追加评级，沿用上次实际采用的内容。
 
 同一块有待应用授权时，不能再通过新决策续期或二次授权。经济选块从 pending_applications 排除这些块，原等待区间仍由实际替换确认结束。开始任务和接受新结果时各自核对当前待办，防止两个已开始的任务先后提交重叠选择。重放已完成的决策直接核对原记录。重建则按原活动顺序投影，遇到与当时未完成授权冲突的决策即拒绝构造目标。
 

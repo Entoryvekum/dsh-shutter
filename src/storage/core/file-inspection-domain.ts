@@ -26,28 +26,21 @@ function singleton(
   return row
 }
 
-/** Pure point validation of a referenced actual measurement. Unprepared/volume readings need
- * not have four tiers, quality adoption or an interval; a waiting reference additionally does. */
-function sample(
-  database: DatabaseSync,
-  id: ActivityId,
-  number: number,
-  role: 'unprepared' | 'volume',
-): void {
+/** Pure point validation of a referenced actual measurement. Volume is independent of economic eligibility. */
+function sample(database: DatabaseSync, id: ActivityId, number: number): void {
   const row = database
     .prepare(
       `SELECT sample.*,context.basisActivityId,context.kind AS contextKind,context.dependsOnActivityId,
       actual.kind AS sampleKind,parent.kind AS parentKind,dependency.kind AS dependencyKind,` +
         `raw.activityId AS rawId,
-      call.taskStartActivityId AS callTask,context.decisionTaskStartActivityId AS planTask,` +
-        `interval.measurementActivityId AS intervalId,interval.exitActivityId
+      call.taskStartActivityId AS callTask,context.decisionTaskStartActivityId AS planTask
     FROM block_measurements AS sample LEFT JOIN activities AS actual ON actual.activityId=sample.activityId
     LEFT JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId` +
         ` LEFT JOIN activities AS parent ON parent.activityId=context.activityId
     LEFT JOIN activities AS dependency ON dependency.activityId=context.dependsOnActivityId` +
         ` LEFT JOIN raw_events AS raw ON raw.activityId=context.dependsOnActivityId
     LEFT JOIN maintenance_calls AS call ON call.endActivityId=context.dependsOnActivityId` +
-        ` LEFT JOIN economic_intervals AS interval ON interval.measurementActivityId=sample.activityId
+        `
     WHERE sample.activityId=? AND sample.blockNumber=?`,
     )
     .get(id, number)
@@ -57,7 +50,7 @@ function sample(
     row.parentKind !== 'local-measurement' ||
     !['context', 'plan', 'after'].includes(String(row.contextKind))
   )
-    throw new Error('Current ' + role + ' reference lost its actual sample/context')
+    throw new Error('Current volume reference lost its actual sample/context')
   const reading = readBlockSample(database, row)
   if (
     row.contextKind === 'plan'
@@ -68,11 +61,9 @@ function sample(
         row.rawId === null ||
         integer(row.dependsOnActivityId) > reading.basisActivityId
   )
-    throw new Error('Current ' + role + ' sample lost its actual dependency')
+    throw new Error('Current volume sample lost its actual dependency')
   if (reading.ratingActivityId !== null)
-    throw new Error('Current ' + role + ' reference is not an original unprepared reading')
-  if (role === 'unprepared' && (row.intervalId === null || row.exitActivityId !== null))
-    throw new Error('Current unprepared reference lost its real open interval')
+    throw new Error('Current volume reference is not an original unprepared reading')
 }
 
 /** Pure necessary current projections only. Index-selected live collections can grow with C/P;
@@ -82,7 +73,6 @@ function currentSources(database: DatabaseSync, basis: ActivityBasis): void {
   const selected = database
     .prepare(
       `SELECT number FROM blocks WHERE candidateMeasurementActivityId IS NOT NULL
-    UNION SELECT number FROM blocks WHERE unpreparedMeasurementActivityId IS NOT NULL
     UNION SELECT number FROM blocks INDEXED BY blocks_missing_summary WHERE sealActivityId IS NOT NULL AND summaryActivityId IS NULL
     UNION SELECT blockNumber AS number FROM pending_applications
     UNION SELECT number FROM (SELECT number FROM blocks ORDER BY number DESC LIMIT 1)
@@ -109,20 +99,10 @@ function currentSources(database: DatabaseSync, basis: ActivityBasis): void {
         basis,
         protection,
       )
-    if (row.unpreparedMeasurementActivityId !== null) {
-      if (row.summaryActivityId !== null || row.sealActivityId === null || protection.has(number))
-        throw new Error('Unprepared waiting reference has incompatible current state')
-      sample(
-        database,
-        activityId(integer(row.unpreparedMeasurementActivityId)),
-        number,
-        'unprepared',
-      )
-    }
     if (row.volumeMeasurementActivityId !== null) {
       if (row.summaryActivityId !== null || row.sealActivityId === null)
         throw new Error('Volume reference outlived its unprepared source')
-      sample(database, activityId(integer(row.volumeMeasurementActivityId)), number, 'volume')
+      sample(database, activityId(integer(row.volumeMeasurementActivityId)), number)
     }
   }
   for (const pending of database
@@ -277,7 +257,7 @@ function validateInitialPriceGroups(database: DatabaseSync, enrollment: Activity
   for (const tier of price.tiers) {
     const start = database
       .prepare(
-        'SELECT compressibleTokens,unpreparedWaitingTokens,compressibleTokenCalls,unpreparedTokenCalls' +
+        'SELECT compressibleTokens,compressibleTokenCalls' +
           ' FROM foreground_waiting_history WHERE activityId=? AND priceActivityId=? AND tierOrdinal=?',
       )
       .get(price.activityId, price.activityId, tier.tierOrdinal)

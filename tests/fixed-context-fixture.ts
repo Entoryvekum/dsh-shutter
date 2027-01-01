@@ -93,7 +93,7 @@ export function fixedContextFixture(options: { prefix?: boolean; prepared?: bool
       sealActivityId: activityId(200), foregroundHistoryMeasurementActivityId: activityId(199), representation,
       summary: options.prepared === false ? null : prepared.summary, rating: options.prepared === false ? null : rating,
       expiryActivityId: null, protection: { latestUserInputActivityId: latestUser !== undefined && original.some(event => event.seq === latestUser.seq)
-        ? ref(latestUser).activityId : null, openToolCallIds: [] }, candidateMeasurementActivityId: null, unpreparedMeasurementActivityId: null,
+        ? ref(latestUser).activityId : null, openToolCallIds: [] }, candidateMeasurementActivityId: null,
       volumeMeasurementActivityId: null, sample: null }
     const captured: CapturedBlock = { block, sources: { blockNumber: block.blockNumber, raw, receipt: receipt === undefined ? null : ref(receipt) } }
     const capture: FixedBlockReadingsInput['capture'] = { basisActivityId: activityBasis(1_000), rawEnd: rawCut(current.seq),

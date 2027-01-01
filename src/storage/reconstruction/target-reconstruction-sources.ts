@@ -141,12 +141,7 @@ function rootSource(
     if (
       integer(row.routeId) !== price.rule.routeId ||
       integer(row.tierOrdinal) !== price.rule.tiers[index]!.tierOrdinal ||
-      [
-        'compressibleTokens',
-        'unpreparedWaitingTokens',
-        'compressibleTokenCalls',
-        'unpreparedTokenCalls',
-      ].some((key) => signedInteger(row[key]) !== 0)
+      ['compressibleTokens', 'compressibleTokenCalls'].some((key) => signedInteger(row[key]) !== 0)
     )
       throw new Error('Source initial price has broken real empty waiting evidence')
     return {
@@ -155,9 +150,7 @@ function rootSource(
       priceActivityId: price.activityId,
       tierOrdinal: integer(row.tierOrdinal),
       compressibleTokens: 0,
-      unpreparedWaitingTokens: 0,
       compressibleTokenCalls: 0,
-      unpreparedTokenCalls: 0,
     }
   })
   return { enrollment, price, route: reader.route(price.rule.routeId), zeroGroups }

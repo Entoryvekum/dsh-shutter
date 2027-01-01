@@ -1,3 +1,4 @@
+import { adoptedDistillation } from '../maintenance/distillation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { SESSION_READS } from '../core/schema.js'
 import { canonicalJson } from '../core/canonical-json.js'
@@ -38,7 +39,13 @@ function nullableCount(value: SQLOutputValue | undefined): number | null {
   return value === null ? null : integer(value)
 }
 function representation(value: SQLOutputValue | undefined): BlockRepresentation {
-  if (value !== 'raw' && value !== 'reduced' && value !== 'minimal' && value !== 'hidden')
+  if (
+    value !== 'raw' &&
+    value !== 'reduced' &&
+    value !== 'minimal' &&
+    value !== 'distilled' &&
+    value !== 'hidden'
+  )
     throw new Error('Invalid persisted block representation')
   return value
 }
@@ -238,7 +245,7 @@ export function readBlockSample(database: DatabaseSync, row: Row): BlockSample {
   const parent = database
     .prepare(
       `SELECT sample.blockNumber,sample.contextMeasurementActivityId,actual.kind,actual.resultOfActivityId,
-    context.kind AS contextKind,context.basisActivityId,parent.kind AS parentKind,` +
+    context.kind AS contextKind,context.inputTokens,context.basisActivityId,parent.kind AS parentKind,` +
         `parent.resultOfActivityId AS contextResult
     FROM block_measurements AS sample LEFT JOIN activities AS actual ON actual.activityId=sample.activityId
     LEFT JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId` +
@@ -276,6 +283,9 @@ export function readBlockSample(database: DatabaseSync, row: Row): BlockSample {
     basisActivityId: inputBasis,
     ratingActivityId: rating,
     sourceRepresentation,
+    ...(sourceRepresentation === 'distilled'
+      ? { distilledContextTokens: integer(parent.inputTokens) }
+      : {}),
     rawContextTokens: integer(row.rawContextTokens),
     reducedContextTokens: reduced,
     minimalContextTokens: minimal,
@@ -330,6 +340,9 @@ function currentBlock(
   const actual = readLatestBlockReceipt(database, number, Number.MAX_SAFE_INTEGER)
   if ((actual === null ? 'raw' : actual.representation) !== kind)
     throw new Error('Current representation disagrees with its actual receipt')
+  const distillation =
+    kind === 'distilled' || kind === 'hidden' ? adoptedDistillation(database, number) : undefined
+  if (kind === 'distilled' && !distillation) throw new Error('Missing adopted distillation')
   const complete = database.prepare(SESSION_READS.completeBlockSample).get(number)
   const { volumeId } = readBlockVolumeSource(database, row, number, summaryId)
   // Pure indexed source selection. Current U1/candidate pointers own no historical reading
@@ -351,6 +364,7 @@ function currentBlock(
     sealActivityId: nullableId(row.sealActivityId),
     foregroundHistoryMeasurementActivityId: nullableId(row.foregroundHistoryMeasurementActivityId),
     representation: kind,
+    ...(distillation ? { distillation } : {}),
     summary:
       summaryId === null
         ? null
@@ -374,7 +388,6 @@ function currentBlock(
     expiryActivityId: nullableId(row.expiryActivityId),
     protection: protectedSources.read(number),
     candidateMeasurementActivityId: nullableId(row.candidateMeasurementActivityId),
-    unpreparedMeasurementActivityId: nullableId(row.unpreparedMeasurementActivityId),
     volumeMeasurementActivityId: volumeId,
     sample: sample === undefined ? null : readBlockSample(database, sample),
   }
@@ -476,10 +489,10 @@ export function readSessionStatistics(database: DatabaseSync): SessionStatistics
     summarizedBlocks: integer(row.summarizedBlocks),
     reducedBlocks: integer(row.reducedBlocks),
     minimalBlocks: integer(row.minimalBlocks),
+    distilledBlocks: integer(row.distilledBlocks),
     hiddenBlocks: integer(row.hiddenBlocks),
     completedCompressions: integer(row.completedCompressions),
     compressibleTokens: signedInteger(row.compressibleTokens),
-    unpreparedWaitingTokens: integer(row.unpreparedWaitingTokens),
   }
 }
 /** Pure first-sample signed volume and explicit missing count in the caller's view. */

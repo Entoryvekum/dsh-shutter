@@ -92,11 +92,10 @@ table(
     sealActivityId INTEGER UNIQUE ${activity},
     foregroundHistoryMeasurementActivityId INTEGER ${history},
     summaryActivityId INTEGER,
-    representation TEXT NOT NULL CHECK(representation IN ('raw','reduced','minimal','hidden')),
+    representation TEXT NOT NULL CHECK(representation IN ('raw','reduced','minimal','distilled','hidden')),
     currentRatingActivityId INTEGER,
     expiryActivityId INTEGER REFERENCES block_expiries(activityId),
     candidateMeasurementActivityId INTEGER,
-    unpreparedMeasurementActivityId INTEGER,
     volumeMeasurementActivityId INTEGER,
     CHECK((sealActivityId IS NULL)=(foregroundHistoryMeasurementActivityId IS NULL)),
     CHECK(sealActivityId IS NULL OR endTagSeq IS NOT NULL),
@@ -104,13 +103,10 @@ table(
     CHECK(representation='raw' OR summaryActivityId IS NOT NULL),
     CHECK(representation!='hidden' OR currentRatingActivityId IS NULL),
     CHECK(candidateMeasurementActivityId IS NULL OR (sealActivityId IS NOT NULL AND summaryActivityId IS NOT NULL)),
-    CHECK(unpreparedMeasurementActivityId IS NULL OR (sealActivityId IS NOT NULL AND summaryActivityId IS NULL)),
     CHECK(volumeMeasurementActivityId IS NULL OR (sealActivityId IS NOT NULL AND summaryActivityId IS NULL)),
-    CHECK(candidateMeasurementActivityId IS NULL OR unpreparedMeasurementActivityId IS NULL),
     FOREIGN KEY(summaryActivityId,number) REFERENCES summary_results(completionActivityId,blockNumber),
     FOREIGN KEY(currentRatingActivityId,number) REFERENCES block_ratings(activityId,blockNumber),
     FOREIGN KEY(candidateMeasurementActivityId,number) REFERENCES block_measurements(activityId,blockNumber),
-    FOREIGN KEY(unpreparedMeasurementActivityId,number) REFERENCES block_measurements(activityId,blockNumber),
     FOREIGN KEY(volumeMeasurementActivityId,number) REFERENCES block_measurements(activityId,blockNumber)`,
 )
 table(
@@ -459,9 +455,7 @@ table(
     `${price},
     tierOrdinal INTEGER NOT NULL CHECK(${unsigned('tierOrdinal')}),
     compressibleTokens INTEGER NOT NULL CHECK(${signed('compressibleTokens')}),
-    unpreparedWaitingTokens INTEGER NOT NULL CHECK(${unsigned('unpreparedWaitingTokens')}),
     compressibleTokenCalls INTEGER NOT NULL CHECK(${signed('compressibleTokenCalls')}),
-    unpreparedTokenCalls INTEGER NOT NULL CHECK(${unsigned('unpreparedTokenCalls')}),
     PRIMARY KEY(activityId,routeId,priceActivityId,tierOrdinal),
     FOREIGN KEY(priceActivityId,routeId) REFERENCES price_adoptions(activityId,routeId),
     FOREIGN KEY(priceActivityId,tierOrdinal) REFERENCES price_tiers(priceActivityId,tierOrdinal)`,
@@ -498,11 +492,11 @@ table(
     summarizedBlocks INTEGER NOT NULL CHECK(${unsigned('summarizedBlocks')} AND summarizedBlocks<=sealedBlocks),
     reducedBlocks INTEGER NOT NULL CHECK(${unsigned('reducedBlocks')}),
     minimalBlocks INTEGER NOT NULL CHECK(${unsigned('minimalBlocks')}),
+    distilledBlocks INTEGER NOT NULL CHECK(${unsigned('distilledBlocks')}),
     hiddenBlocks INTEGER NOT NULL CHECK(${unsigned('hiddenBlocks')}),
     completedCompressions INTEGER NOT NULL CHECK(${unsigned('completedCompressions')}),
     compressibleTokens INTEGER NOT NULL CHECK(${signed('compressibleTokens')}),
-    unpreparedWaitingTokens INTEGER NOT NULL CHECK(${unsigned('unpreparedWaitingTokens')}),
-    CHECK(reducedBlocks+minimalBlocks+hiddenBlocks<=summarizedBlocks)`,
+    CHECK(reducedBlocks+minimalBlocks+distilledBlocks+hiddenBlocks<=summarizedBlocks)`,
 )
 
 table(
@@ -528,7 +522,6 @@ table(
   `
     activityId INTEGER PRIMARY KEY REFERENCES decision_tasks(endActivityId), decisionKey TEXT NOT NULL UNIQUE ` +
     `CHECK(length(decisionKey)>0),
-    lowerTolerance REAL NOT NULL CHECK(${amount('lowerTolerance')} AND lowerTolerance>=0),
     Hkv REAL CHECK(${amount('Hkv')}), Hquality REAL CHECK(${amount('Hquality')}), J REAL CHECK(${amount('J')}),
     Bnow REAL CHECK(${amount('Bnow')}), Kcache REAL CHECK(${amount('Kcache')}),
     HStatus TEXT NOT NULL CHECK(HStatus IN (${statuses})), qualityStatus TEXT NOT NULL CHECK(qualityStatus IN (` +
@@ -550,8 +543,16 @@ table(
   'decision_choices',
   `
     decisionActivityId INTEGER NOT NULL REFERENCES decisions(activityId), blockNumber INTEGER NOT NULL ${block},
-    targetRepresentation TEXT NOT NULL CHECK(targetRepresentation IN ('raw','reduced','minimal','hidden')),
-    retentionLevel INTEGER CHECK(retentionLevel BETWEEN 1 AND 4), PRIMARY KEY(decisionActivityId,blockNumber),
+    targetRepresentation TEXT NOT NULL CHECK(targetRepresentation IN ('raw','reduced','minimal','distilled','hidden')),
+    retentionLevel INTEGER CHECK(retentionLevel BETWEEN 1 AND 4),
+    distilledPayloadId TEXT ${payload},
+    distilledContextTokens INTEGER CHECK(${unsigned('distilledContextTokens')}),
+    distilledHiddenTokens INTEGER CHECK(${unsigned('distilledHiddenTokens')}),
+    PRIMARY KEY(decisionActivityId,blockNumber),
+    CHECK((distilledPayloadId IS NULL)=(distilledContextTokens IS NULL)),
+    CHECK((distilledPayloadId IS NULL)=(distilledHiddenTokens IS NULL)),
+    CHECK(distilledPayloadId IS NULL OR targetRepresentation='distilled'),
+    CHECK(targetRepresentation!='distilled' OR retentionLevel=4),
     CHECK((targetRepresentation='hidden')=(retentionLevel IS NULL))`,
 )
 for (const name of ['authorized_applications', 'pending_applications']) {
@@ -1011,7 +1012,6 @@ immutable('economic_intervals', ['measurementActivityId'])
 immutable('decisions', [
   'activityId',
   'decisionKey',
-  'lowerTolerance',
   'Hkv',
   'Hquality',
   'J',
@@ -1122,9 +1122,11 @@ for (const [name, columns] of [
   immutable(name, columns)
 
 index('blocks_candidates', 'blocks(number) WHERE candidateMeasurementActivityId IS NOT NULL')
-index('blocks_unprepared', 'blocks(number) WHERE unpreparedMeasurementActivityId IS NOT NULL')
 // The archive corpus enumerates only representations with an actual accepted replacement.
-index('blocks_archived', "blocks(number) WHERE representation IN ('reduced','minimal','hidden')")
+index(
+  'blocks_archived',
+  "blocks(number) WHERE representation IN ('reduced','minimal','distilled','hidden')",
+)
 index(
   'blocks_missing_summary',
   'blocks(number) WHERE sealActivityId IS NOT NULL AND summaryActivityId IS NULL',
@@ -1138,11 +1140,6 @@ index(
   'blocks_missing_candidate',
   'blocks(number) WHERE sealActivityId IS NOT NULL AND summaryActivityId IS NOT NULL AND expiryActivityId IS NOT NULL' +
     " AND representation!='hidden' AND candidateMeasurementActivityId IS NULL",
-)
-index(
-  'blocks_missing_unprepared',
-  'blocks(number) WHERE sealActivityId IS NOT NULL AND summaryActivityId IS NULL' +
-    ' AND unpreparedMeasurementActivityId IS NULL',
 )
 index(
   'blocks_unexpired',

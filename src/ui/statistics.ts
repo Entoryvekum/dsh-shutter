@@ -10,6 +10,7 @@ export function readStatistics(overview: Overview): UIStatistics {
     processed: values.summarizedBlocks,
     reduced: values.reducedBlocks,
     minimal: values.minimalBlocks,
+    distilled: values.distilledBlocks,
     hidden: values.hiddenBlocks,
     compressions: values.completedCompressions,
   }

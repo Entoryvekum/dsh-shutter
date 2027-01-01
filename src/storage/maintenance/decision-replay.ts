@@ -1,3 +1,5 @@
+import { validRecordedChoice } from '../../maintenance/block.js'
+import { readDistillation } from './distillation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { validateBlockSample } from '../../economics/volume.js'
 import { canonicalJson } from '../core/canonical-json.js'
@@ -103,8 +105,6 @@ function readCompletion(
     if (value !== null && amount(value) < 0 && valueColumn === 'Kcache')
       throw new Error('Completed decision has invalid original setup currency')
   }
-  if (amount(saved.lowerTolerance) !== input.lowerTolerance)
-    throw new DomainCommandRejected('Conflicting completed decision tolerance')
   if (saved.modelRule !== modelRule)
     throw new Error('Completed decision has an unsupported model rule')
   const key = JSON.parse(text(saved.decisionKey)) as unknown
@@ -152,7 +152,7 @@ function readReplayTargets(
         `context.kind AS sampleContextKind,actual.kind AS sampleKind,parent.kind AS contextKind,
     dependency.kind AS dependencyKind,raw.activityId AS rawId,context.dependsOnActivityId,` +
         `context.decisionTaskStartActivityId AS planTask,call.endActivityId AS planEnd,call.taskStartActivityId AS callTask,
-    original.measurementActivityId AS intervalId,choice.targetRepresentation,choice.retentionLevel` +
+    original.measurementActivityId AS intervalId,choice.targetRepresentation,choice.retentionLevel,choice.distilledPayloadId,choice.distilledContextTokens,choice.distilledHiddenTokens` +
         ` FROM decision_task_targets AS target LEFT JOIN blocks AS block ON block.number=target.blockNumber
     LEFT JOIN block_measurements AS sample ON sample.activityId=target.measurementActivityId` +
         ` AND sample.blockNumber=target.blockNumber LEFT JOIN activities AS actual ON actual.activityId=sample.activityId
@@ -220,14 +220,20 @@ function validateOriginalChoice(
         integer(row.dependsOnActivityId) > sample.basisActivityId)
   )
     throw new Error('Completed target lost its original sample input source/order')
-  const order = ['raw', 'reduced', 'minimal', 'hidden']
-  if (order.indexOf(text(row.targetRepresentation)) < order.indexOf(sample.sourceRepresentation))
+  if (
+    !validRecordedChoice(
+      sample.sourceRepresentation,
+      text(row.targetRepresentation),
+      row.distilledPayloadId !== null,
+    )
+  )
     throw new Error('Completed choice illegally restores a more detailed original representation')
   same(
     {
       blockNumber: integer(row.targetNumber),
       hash: text(row.hash),
       targetRepresentation: text(row.targetRepresentation),
+      ...(row.distilledPayloadId === null ? {} : { distillation: readDistillation(database, row) }),
       retentionLevel: row.retentionLevel === null ? null : integer(row.retentionLevel),
     },
     choice,

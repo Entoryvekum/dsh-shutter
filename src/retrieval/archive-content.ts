@@ -87,7 +87,7 @@ export function validateArchiveOriginals(
 export function archiveIdentity(
   sessionId: string,
   block: ArchiveBlock,
-  detail: 'raw' | 'reduced' | 'minimal',
+  detail: 'raw' | 'reduced' | 'minimal' | 'distilled',
 ): ArchiveIdentity {
   const suffix = `${block.blockNumber}|${block.hash.slice(0, 8)}|${detail}`
   return {

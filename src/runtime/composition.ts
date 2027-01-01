@@ -49,7 +49,6 @@ export function composeMaintenanceRuntime(options: MaintenanceComposition) {
     slots,
     controls,
     prices,
-    tolerance,
     firstManaged: options.firstManaged,
     onFailure: options.onFailure,
   })

@@ -77,7 +77,7 @@ it('queues whole 64K batches during a slow summary and drains in seal order with
   }
 }, 120_000)
 
-it('prepares a full batch despite expensive K and leaves a small tail alone when Hmax exceeds cheap K', async ({
+it('prepares a full batch despite expensive K and leaves a small tail alone despite cheap K', async ({
   signal,
 }) => {
   // A single tier with hit=miss=1 makes K equal to the route's fixed cost.
@@ -109,7 +109,7 @@ it('prepares a full batch despite expensive K and leaves a small tail alone when
     expect(pending.volume.pendingTokens).toBeGreaterThan(6000)
     expect(pending.volume.pendingTokens).toBeLessThan(64000)
     expect(pending.waiting.Hkv.amount).toBeGreaterThan(1.1)
-    expect(pending.waiting.Hu.amount).toBeGreaterThan(0)
+    expect(pending.volume.pendingTokens).toBeGreaterThan(0)
     f.selectModel('cheap')
     await f.generate('K = 1. Decide on the first two blocks only.')
     await f.generate('continue after the decision')

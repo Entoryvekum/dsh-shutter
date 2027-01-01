@@ -84,8 +84,8 @@ function decision(db: DatabaseSync): { source: number; history: number; task: nu
   db.prepare('INSERT INTO decision_task_targets VALUES (?,1,?)').run(task,block.sample)
   const id = activity(db,'decision',task)
   db.prepare('UPDATE decision_tasks SET endActivityId=? WHERE startActivityId=?').run(id,task)
-  db.prepare(`INSERT INTO decisions(activityId,decisionKey,lowerTolerance,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule)
-    VALUES (?,?,0.1,'not-applicable','not-applicable','not-applicable','not-applicable','not-applicable',?)`).run(id,canonicalJson(['schema-fixture',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
+  db.prepare(`INSERT INTO decisions(activityId,decisionKey,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule)
+    VALUES (?,?,'not-applicable','not-applicable','not-applicable','not-applicable','not-applicable',?)`).run(id,canonicalJson(['schema-fixture',task]),canonicalJson(['fixed-source-cache-v1','common-support-v1','token-quality-v1']))
   return { source:block.source,history:block.history,task,decision:id,context:block.context }
 }
 
@@ -103,7 +103,7 @@ describe('complete current session schema', () => {
   it('keeps initial raw L0 legal while final visible choices require L1–L4 and hidden has none', () => {
     const db = database(), d = decision(db)
     expect(db.prepare('SELECT retentionLevel FROM block_ratings').get()!.retentionLevel).toBe(0)
-    const insert = db.prepare('INSERT INTO decision_choices VALUES (?,1,?,?)')
+    const insert = db.prepare('INSERT INTO decision_choices VALUES (?,1,?,?,NULL,NULL,NULL)')
     expect(() => insert.run(d.decision,'raw',0)).toThrow()
     expect(() => insert.run(d.decision,'hidden',1)).toThrow()
     expect(() => insert.run(d.decision,'raw',null)).toThrow()
@@ -136,13 +136,13 @@ describe('complete current session schema', () => {
       Number(db.prepare('SELECT activityId FROM summary_validations').get()!.activityId))).toThrow('outside')
   })
 
-  it('preserves signed Q/P and all-pending volume while only U/V are nonnegative', () => {
+  it('preserves signed Q/P and all-pending volume', () => {
     const db = database(), p = routeAndPrice(db), source = raw(db)
-    db.exec('INSERT INTO preparation_volume VALUES (-123,0); INSERT INTO session_statistics VALUES (0,0,0,0,0,0,-8,0)')
-    db.prepare('INSERT INTO foreground_waiting_history VALUES (?,1,?,0,-5,0,-20,0)').run(source,p)
+    db.exec('INSERT INTO preparation_volume VALUES (-123,0); INSERT INTO session_statistics VALUES (0,0,0,0,0,0,0,-8)')
+    db.prepare('INSERT INTO foreground_waiting_history VALUES (?,1,?,0,-5,-20)').run(source,p)
     expect(() => db.exec('UPDATE preparation_volume SET pendingTokens=9007199254740992')).toThrow()
-    expect(() => db.exec('UPDATE session_statistics SET unpreparedWaitingTokens=-1')).toThrow()
-    expect(() => db.exec('UPDATE foreground_waiting_history SET unpreparedTokenCalls=-1')).toThrow()
+    expect(() => db.exec('UPDATE session_statistics SET compressibleTokens=-9007199254740992')).toThrow()
+    expect(() => db.exec('UPDATE foreground_waiting_history SET compressibleTokenCalls=9007199254740992')).toThrow()
     expect(() => db.exec('INSERT INTO preparation_volume VALUES (0,0)')).toThrow()
   })
 
@@ -200,7 +200,7 @@ describe('complete current session schema', () => {
 
   it('requires permanent authorization and actual adopted before for receipts and a final after baseline', () => {
     const db = database(), d = decision(db)
-    db.prepare("INSERT INTO decision_choices VALUES (?,1,'hidden',NULL)").run(d.decision)
+    db.prepare("INSERT INTO decision_choices VALUES (?,1,'hidden',NULL,NULL,NULL,NULL)").run(d.decision)
     const replacement = raw(db), insert = db.prepare('INSERT INTO replacement_receipts VALUES (?,?,1)')
     expect(() => insert.run(replacement,d.decision)).toThrow()
     const m = context(db,d.source,d.history), a = activity(db,'before-adoption')

@@ -141,7 +141,11 @@ export class RuntimePrecheckEvidence {
             canonicalJson(captured.block.summary) !== canonicalJson(item.block.block.summary)))
       )
         throw new Error('Economic candidate changed its original fixed content source')
-      return { captured, targetRepresentation: item.targetRepresentation }
+      return {
+        captured,
+        targetRepresentation: item.targetRepresentation,
+        ...(item.distilledText === undefined ? {} : { distilledText: item.distilledText }),
+      }
     })
     const hypotheses = await this.acceptedHypotheses(
       original,

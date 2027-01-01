@@ -37,6 +37,7 @@ export async function maintenancePublicFixture(
     uiTransport?: boolean
     reasoningEffortMapping?: import('../src/call/reasoning-effort.js').EffortMapping
     rolloverPrices?: RuntimePrices
+    rolloverTolerance?: { upper: number }
     resume?: boolean
     setup?: (
       host: Awaited<ReturnType<typeof createStartupTestContext>>,
@@ -48,6 +49,7 @@ export async function maintenancePublicFixture(
   const tiers = [{ tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 1, missPrice: 1, outputPrice: 2 }]
   const config = {
     ptc: options.ptc ?? false,
+    ...(options.rolloverTolerance ? { rolloverTolerance: options.rolloverTolerance } : {}),
     ...(options.imageOffload
       ? { beforeAgentLoop: import.meta.resolve('@deepseek-ai/dsh-compaction-image-offload') }
       : {}),

@@ -99,7 +99,7 @@ describe('same-view SQL status clock, H and actual samples',()=>{
       expect(overview.acceptedRawEnd).toBe(f.session.seq);expect(page.basisActivityId).toBe(overview.basisActivityId)
       expect(page.foregroundHistory).toEqual(overview.foregroundHistory)
       expect(overview.foregroundHistory!.reading.tokens).toBe(5000);expect(overview.quality.current!.inputTokens).toBe(200)
-      expect(overview.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0},Hu:{status:'known',amount:0,knownSubtotal:0}})
+      expect(overview.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0}})
     } finally {await f.close()}
   })
 
@@ -114,7 +114,7 @@ describe('same-view SQL status clock, H and actual samples',()=>{
       const prepare=f.db.prepare.bind(f.db),queries:string[]=[],spy=vi.spyOn(f.db,'prepare').mockImplementation(sql=>{queries.push(sql);return prepare(sql)})
       let value:ReturnType<typeof readOverview>
       try {value=readOverview(f.db)}finally {spy.mockRestore()}
-      expect(value!.waiting.Hkv).toEqual({status:'unknown',amount:null,knownSubtotal:5});expect(value!.waiting.Hu).toEqual({status:'known',amount:0,knownSubtotal:0})
+      expect(value!.waiting.Hkv).toEqual({status:'unknown',amount:null,knownSubtotal:5})
       const interval=queries.find(sql=>sql.includes('FROM economic_intervals AS interval'))!
       expect(queries.filter(sql=>sql===interval)).toHaveLength(1)
       expect(prepare('EXPLAIN QUERY PLAN '+interval).all().map(row=>String(row.detail)).join('\n')).toContain('economic_intervals_exit')
@@ -172,7 +172,7 @@ describe('same-view SQL status clock, H and actual samples',()=>{
     try {
       await store.ready;const count=changes.length,overview=await store.readOverview(),page=await store.readBlocks({afterNumber:null,limit:2})
       expect(overview.acceptedRawEnd).toBe(0);expect(overview.foregroundHistory).toBeNull();expect(page.foregroundHistory).toBeNull();expect(page.blocks).toEqual([])
-      expect(overview.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0},Hu:{status:'known',amount:0,knownSubtotal:0}});expect(changes).toHaveLength(count)
+      expect(overview.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0}});expect(changes).toHaveLength(count)
     } finally {
       if((await store.close()).release==='released') {await guard.release();await rm(directory,{recursive:true,force:true})}else retained.push({guard,store,directory})
     }

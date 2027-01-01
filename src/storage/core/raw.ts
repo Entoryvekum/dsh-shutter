@@ -163,7 +163,7 @@ export function acceptProtection(
       const affected = database
         .prepare(
           `SELECT number FROM blocks WHERE number>=? AND
-        (candidateMeasurementActivityId IS NOT NULL OR unpreparedMeasurementActivityId IS NOT NULL) ORDER BY number`,
+        candidateMeasurementActivityId IS NOT NULL ORDER BY number`,
         )
         .all(owner!)
       for (const row of affected) changes.exit(integer(row.number))

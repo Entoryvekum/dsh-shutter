@@ -37,14 +37,14 @@ function state(db:DatabaseSync) {
     tiers:db.prepare('SELECT * FROM price_tiers ORDER BY priceActivityId,tierOrdinal').all(),waiting:db.prepare('SELECT * FROM foreground_waiting_history ORDER BY activityId,priceActivityId,tierOrdinal').all()}
 }
 describe('original-price waiting projection',()=>{
-  it('installs each new original group with current membership and zero P/V, without allocating an adoption',async()=>{
+  it('installs each new original group with current membership and zero P, without allocating an adoption',async()=>{
     const f=await pair()
     try {
       expect(()=>projectPriceWaitingGroups(f.target,f.price.activityId)).toThrow('original adoption transaction')
       transaction(f.target,true,()=>f.install())
       expect(state(f.target)).toEqual(state(f.source.db))
-      expect(f.target.prepare('SELECT compressibleTokens,unpreparedWaitingTokens,compressibleTokenCalls,unpreparedTokenCalls FROM foreground_waiting_history WHERE activityId=? ORDER BY tierOrdinal').all(f.price.activityId))
-        .toEqual(Array(2).fill({compressibleTokens:0n,unpreparedWaitingTokens:80n,compressibleTokenCalls:0n,unpreparedTokenCalls:0n}))
+      expect(f.target.prepare('SELECT compressibleTokens,compressibleTokenCalls FROM foreground_waiting_history WHERE activityId=? ORDER BY tierOrdinal').all(f.price.activityId))
+        .toEqual(Array(2).fill({compressibleTokens:0n,compressibleTokenCalls:0n}))
       const before=state(f.target)
       expect(()=>transaction(f.target,true,()=>projectPriceWaitingGroups(f.target,f.price.activityId))).toThrow('UNIQUE')
       expect(state(f.target)).toEqual(before)

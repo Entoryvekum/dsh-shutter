@@ -233,6 +233,7 @@ it('repairs only illegal transitions and ratings and persists the corrected leve
     const targets = [1, 2, 3, 4].map((id) => ({
       id,
       hash: blocks[id - 1]!.hash.slice(0, 8),
+      minimal: 'Public memory.',
       representation: 'raw',
     }))
     for (const request of requests) {
@@ -341,10 +342,12 @@ it('uses JSON under the official PTC executor and never runs a proposed program'
         id: 1,
         hash: block!.hash.slice(0, 8),
         representation: 'raw',
+        minimal: 'Public memory.',
       },
     ]
     const expected = readFileSync(new URL('../../prompt/decision.md', import.meta.url), 'utf8')
       .replaceAll('\r\n', '\n')
+      .replace('${JSON.stringify(positions)}', JSON.stringify({ openBlock: 2, latestUserBlock: 2 }))
       .replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(targets))
     const requests: GenerateOptions[] = []
     f.setHook(async (request, kind) => {
@@ -669,3 +672,66 @@ it('starts a fresh provider retry budget on each supplement without spending con
     await f.dispose()
   }
 })
+
+it.each(['extra close', 'broken string'] as const)(
+  'preserves entry ownership through application and restart after a summary with %s',
+  async (damage) => {
+    let f = await fixture()
+    const entries = [
+      { source: '1.1', text: 'Initial statement.' },
+      { source: '1.2', text: 'Second argument.' },
+      { source: '1.3', text: 'Final result.' },
+    ]
+    const reduced = { kind: 'reduced', block: 1, entries }
+    const document = JSON.stringify({ records: [
+      reduced,
+      { kind: 'minimal', block: 1, text: 'Brief memory.' },
+      { kind: 'rating', block: 1, retentionLevel: 0 },
+    ] })
+    const repair = damage === 'broken string'
+    const reply = repair
+      ? document.replace('Initial statement.', 'unreadable\ntext')
+      : document.replace('statement."},', 'statement."},},')
+    const requests: GenerateOptions[] = []
+    try {
+      await f.seed()
+      f.setHook(async (request, kind) => {
+        if (kind !== 'preparation') return
+        requests.push(request)
+        if (requests.length === 1) return modelText(reply)
+        if (requests.length === 2)
+          return modelText(JSON.stringify({ records: [{ ...reduced, entries: [entries[0]] }] }))
+      })
+      f.ctx.shutter.requestRollover(f.agent.session)
+      await f.generate('check the recovered summary')
+      await f.settleForeground(f.agent)
+      expect(requests).toHaveLength(repair ? 2 : 1)
+      if (repair) {
+        const feedback = requests[1]!.messages.at(-1)!.content
+          .flatMap((part) => part.type === 'text' ? [part.text] : []).join('')
+        expect(feedback).toContain('"source":"1.1"')
+        expect(feedback).not.toMatch(/"source":"1\.[23]"/)
+      }
+      const task = (await f.summaries())[0]!
+      const ref = { kind: 'summary-task' as const, taskStartActivityId: task.startActivityId }
+      const detail = await f.ctx.shutter.readCallDetails(f.agent.id, ref)
+      expect(detail.calls.map(call => call.validations[0]?.targets[0]?.status))
+        .toEqual(repair ? ['partial', 'accepted'] : ['accepted'])
+      const expected = entries.map(entry => entry.text).join('\n\n')
+      expect(detail.summaryResults[0]?.reduced).toBe(expected)
+      expect(detail.summaryResults[0]?.audit[0].entries).toEqual(entries)
+      expect((await f.blocks())[0]?.representation).toBe('reduced')
+      const sent = f.adapter.requests.at(-1)!.messages.flatMap(message =>
+        message.content.flatMap(part => part.type === 'text' ? [part.text] : [])).join('')
+      expect(sent).toContain(expected)
+      expect(sent).not.toContain('unreadable')
+      await f.dispose()
+      f = await fixture({ root: f.root, resume: true })
+      const cold = await f.ctx.shutter.readCallDetails(f.agent.id, ref)
+      expect(cold.summaryResults).toEqual(detail.summaryResults)
+      expect(f.trace).toEqual([])
+    } finally {
+      await f.dispose()
+    }
+  },
+)

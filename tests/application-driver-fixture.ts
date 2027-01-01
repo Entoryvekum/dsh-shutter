@@ -212,7 +212,7 @@ export async function applicationDriverFixture(representations: readonly Exclude
       const rebuilt = reconstructCallInputs(economic, roots, source, payloads, replays)
       const evidence = measureDecisionEconomicEvidence(planInput, planned, economic, [], rebuilt, meter)
       const economics = await evidence; await evidence.actual
-      const completed = await binding.store.completeDecision({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, lowerTolerance: 0.1, plan: planned,
+      const completed = await binding.store.completeDecision({ taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices, plan: planned,
         economics })
       expect(completed.authorizedBlockNumbers).toEqual(targets)
       return { d: completed.decisionActivityId, source }

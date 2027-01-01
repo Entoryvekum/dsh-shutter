@@ -179,7 +179,7 @@ it.each(['first input', 'queued input', 'replace with source', 'replace without 
   },
 )
 
-it.each(['valid', 'storageRoot', 'tolerance'])(
+it.each(['valid', 'storageRoot', 'tolerance', 'lower'])(
   'Loader accepts only supported Shutter configuration: %s',
   async (key) => {
     const f = await lifecycleFixture('config', false)
@@ -189,7 +189,8 @@ it.each(['valid', 'storageRoot', 'tolerance'])(
         rolloverPrices: f.options.rolloverPrices,
         meter: nativeArtifacts.meter,
         search: nativeArtifacts.search,
-        ...(key === 'valid' ? {} : { [key]: key === 'storageRoot' ? f.directory : 0.1 }),
+        rolloverTolerance: key === 'lower' ? { upper: 0.2, lower: 0.1 } : { upper: 0.2 },
+        ...(key === 'valid' || key === 'lower' ? {} : { [key]: key === 'storageRoot' ? f.directory : 0.1 }),
       }
       const load = async () => {
         await f.ctx.loader.root.update([

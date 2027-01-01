@@ -3,7 +3,7 @@ import type { SearchHit } from './search-index.js'
 
 export type FetchBlockResult = { readonly source: ArchiveIdentity } & (
   | { readonly detail: 'raw'; readonly messages: readonly ArchiveMessage[] }
-  | { readonly detail: 'reduced' | 'minimal'; readonly text: string }
+  | { readonly detail: 'reduced' | 'minimal' | 'distilled'; readonly text: string }
 )
 
 export interface SearchBlockResult {

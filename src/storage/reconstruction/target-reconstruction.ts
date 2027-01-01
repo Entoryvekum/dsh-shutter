@@ -21,44 +21,12 @@ import type {
 
 /** Verify every retained original group through the sole source decoder, not just today's
  * current pointers. Ordinals/prefixes are target projections and are absent from that grammar.
- * A supplemented complete summary may exit a target's still-open unknown interval; otherwise
- * every retained non-null source exit must retain its exact actual identity. */
-function verifyFacts(
-  db: DatabaseSync,
-  facts: readonly ReconstructionFact[],
-  S: number,
-  T: number,
-): void {
+ */
+function verifyFacts(db: DatabaseSync, facts: readonly ReconstructionFact[], S: number): void {
   const reader = new ReconstructionFactReader(db, S)
-  const selected = new Map(facts.map((fact) => [fact.activityId, fact]))
   for (const fact of facts) {
     const installed = reader.read(fact.activityId)
-    if (
-      fact.kind === 'block-measurement' &&
-      installed.kind === 'block-measurement' &&
-      fact.interval !== null &&
-      installed.interval !== null
-    ) {
-      if (
-        fact.interval.exitActivityId !== null &&
-        fact.interval.exitActivityId !== installed.interval.exitActivityId
-      )
-        throw new Error('Constructed interval lost its retained actual exit')
-      if (fact.interval.exitActivityId === null && installed.interval.exitActivityId !== null) {
-        const source = selected.get(installed.interval.exitActivityId)
-        if (
-          source?.kind !== 'summary-batch-end' ||
-          source.activityId <= T ||
-          fact.sample.ratingActivityId !== null ||
-          !source.results.some((result) => result.blockNumber === fact.sample.blockNumber)
-        )
-          throw new Error(
-            'Construction invented an interval exit outside its legal summary continuation',
-          )
-      }
-      if (canonicalJson({ ...installed, interval: fact.interval }) !== canonicalJson(fact))
-        throw new Error('Constructed block sample changed its original fact')
-    } else if (canonicalJson(installed) !== canonicalJson(fact))
+    if (canonicalJson(installed) !== canonicalJson(fact))
       throw new Error('Constructed ' + fact.kind + ' differs from its accepted original source')
   }
 }
@@ -109,7 +77,7 @@ function installSourceFacts(
     )
   const installation = { db, input, available: new Map<ActivityId, boolean>() }
   for (const fact of facts) installReconstructionFact(installation, fact)
-  verifyFacts(db, facts, input.boundary.S, input.boundary.T)
+  verifyFacts(db, facts, input.boundary.S)
 }
 
 /** Internal allocation metadata restores actual holes; it creates no activity/root fact. */

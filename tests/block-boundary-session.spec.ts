@@ -89,7 +89,7 @@ describe('deterministic boundaries at real SDK request positions', () => {
         expect(sealed.sample!.activityId).toBe(sealed.volumeMeasurementActivityId)
         expect(sealed.sample!.rawContextTokens - sealed.sample!.hiddenContextTokens).toBeGreaterThan(0)
         expect(sealed.sample!.minimalContextTokens).toBeNull()
-        expect(sealed.unpreparedMeasurementActivityId).toBeNull()
+        expect(sealed.candidateMeasurementActivityId).toBeNull()
         expect(sealed.candidateMeasurementActivityId).toBeNull()
         const eligible = requestCuts.findIndex(cut => cut.present)
         expect(eligible).toBeGreaterThanOrEqual(0)

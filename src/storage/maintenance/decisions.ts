@@ -1,3 +1,5 @@
+import { validRecordedChoice } from '../../maintenance/block.js'
+import { insertDecisionChoice } from './distillation.js'
 import { replayStoredDecision } from './decision-replay.js'
 import { evaluateFixedEconomicSources } from '../accounting/economic-evaluation.js'
 import {
@@ -50,18 +52,12 @@ function evidence(value: DecisionEconomicEvidence): void {
  * remain witnesses on replay, but they must still be well-formed current-format input. */
 export function prepareCompleteDecision(original: CompleteDecision): CompleteDecision {
   const input = JSON.parse(canonicalJson(original)) as CompleteDecision
-  exact(input, 'callEndActivityId,choices,economics,lowerTolerance,plan,taskStartActivityId')
+  exact(input, 'callEndActivityId,choices,economics,plan,taskStartActivityId')
   const fixed = prepareDecisionTaskSource({
     taskStartActivityId: input.taskStartActivityId,
     callEndActivityId: input.callEndActivityId,
     choices: input.choices,
   })
-  if (
-    !Number.isFinite(input.lowerTolerance) ||
-    input.lowerTolerance < 0 ||
-    input.lowerTolerance >= 1
-  )
-    throw new TypeError('Invalid decision lower tolerance')
   if ((input.plan === null) !== (input.economics === null))
     throw new TypeError('Plan and economic witnesses must be paired')
   if (input.plan !== null) {
@@ -139,8 +135,14 @@ function calculate(source: DecisionEconomicSources, input: CompleteDecision) {
         )
         .map((target) => ({
           interval: target.interval,
+          ...(target.choice.distillation
+            ? {
+                distilledReduction:
+                  source.task.context.inputTokens - target.choice.distillation.contextTokens,
+              }
+            : {}),
           targetRepresentation: target.choice.targetRepresentation as
-            'reduced' | 'minimal' | 'hidden',
+            'reduced' | 'minimal' | 'distilled' | 'hidden',
         })),
       waiting: readSelectedWaitingAmounts(source.waiting),
       tier: source.tier,
@@ -155,9 +157,8 @@ function calculate(source: DecisionEconomicSources, input: CompleteDecision) {
     afterTokens: input.plan!.planTokens,
     force: source.task.force,
     exhausted: result.quality.exhausted,
-    Hmin: result.comparison.Hmin,
+    H: result.comparison.H,
     K: result.cache.Kcache,
-    lowerTolerance: input.lowerTolerance,
   })
   return { ...result, authorization }
 }
@@ -216,7 +217,7 @@ export function projectDecisionCurrent(database: DatabaseSync, id: ActivityId): 
       'SELECT target.blockNumber AS targetNumber,target.measurementActivityId,' +
         'sample.*,context.basisActivityId,\n    sampleActual.kind AS sampleKind,' +
         'contextActual.kind AS contextKind,choice.targetRepresentation,' +
-        'choice.retentionLevel,\n    block.representation,' +
+        'choice.retentionLevel,choice.distilledPayloadId,\n    block.representation,' +
         'block.currentRatingActivityId,block.candidateMeasurementActivityId,' +
         'interval.exitActivityId,interval.measurementActivityId AS intervalId\n    FROM' +
         ' decision_task_targets AS target LEFT JOIN block_measurements AS sample ON' +
@@ -252,7 +253,6 @@ export function projectDecisionCurrent(database: DatabaseSync, id: ActivityId): 
       .all(id)
       .map((row) => integer(row.blockNumber)),
   )
-  const order = ['raw', 'reduced', 'minimal', 'hidden']
   const waiting = new WaitingChanges(database, id)
   let downgraded = 0
   for (const row of rows)
@@ -263,7 +263,6 @@ export function projectDecisionCurrent(database: DatabaseSync, id: ActivityId): 
       fixed.basis,
       row,
       authorized,
-      order,
       waiting,
     )
   if (
@@ -283,7 +282,6 @@ function projectDecisionTarget(
   basis: number,
   row: Row,
   authorized: ReadonlySet<number>,
-  order: readonly string[],
   waiting: WaitingChanges,
 ): number {
   if (
@@ -305,8 +303,7 @@ function projectDecisionTarget(
     sample.basisActivityId > basis ||
     row.representation !== sample.sourceRepresentation ||
     row.currentRatingActivityId !== BigInt(sample.ratingActivityId) ||
-    order.indexOf(choice) < order.indexOf(sample.sourceRepresentation) ||
-    !order.includes(choice)
+    !validRecordedChoice(sample.sourceRepresentation, choice, row.distilledPayloadId !== null)
   )
     throw new Error('Decision projection changed its original prepared target source')
   if (
@@ -383,6 +380,12 @@ export function completeDecision(
         throw new DomainCommandRejected(
           'Downgrade completion requires its same-I plan and final economic witnesses',
         )
+      if (
+        D.length === 1 &&
+        D[0]!.choice.distillation &&
+        D[0]!.choice.distillation.contextTokens !== input.plan.planTokens
+      )
+        throw new DomainCommandRejected('Single distillation disagrees with its whole plan')
       computed = calculate(
         readDecisionEconomicSources(database, {
           basisActivityId: input.economics.basisActivityId,
@@ -483,14 +486,13 @@ function installDecisionRecord(
     .run(id, input.taskStartActivityId)
   database
     .prepare(
-      'INSERT INTO decisions(activityId,decisionKey,lowerTolerance,Hkv,Hquality,J,' +
+      'INSERT INTO decisions(activityId,decisionKey,Hkv,Hquality,J,' +
         'Bnow,Kcache,HStatus,qualityStatus,JStatus,BStatus,KStatus,modelRule,' +
-        'netMeasurementActivityId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'netMeasurementActivityId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     )
     .run(
       id,
       canonicalJson([source.sessionId, input.taskStartActivityId]),
-      input.lowerTolerance,
       H.amount,
       quality.amount,
       J.amount,
@@ -518,9 +520,7 @@ function installDecisionChoices(
   const authorized: ReturnType<typeof blockNumber>[] = []
   for (const target of source.targets) {
     const choice = target.choice
-    database
-      .prepare('INSERT INTO decision_choices VALUES (?,?,?,?)')
-      .run(id, choice.blockNumber, choice.targetRepresentation, choice.retentionLevel)
+    insertDecisionChoice(database, id, choice)
     if (choice.targetRepresentation === target.interval.sample.sourceRepresentation) {
       database
         .prepare('INSERT INTO block_ratings VALUES (?,?,?,?)')

@@ -50,6 +50,8 @@ export function validateBlockMeasurement(
   if (
     context.measurement.kind === 'call' ||
     context.measurement.basisActivityId !== sample.basisActivityId ||
+    sample.distilledContextTokens !==
+      (sample.sourceRepresentation === 'distilled' ? context.measurement.inputTokens : undefined) ||
     selectedRepresentation(index, sample.blockNumber, sample.basisActivityId) !==
       sample.sourceRepresentation
   )

@@ -19,7 +19,7 @@ const hash=(n:number)=>Buffer.alloc(32,n).toString('base64url')
  * geometry or model quality. Actual task, call, end and decision use the public Store methods. */
 function witnesses(source:DecisionEconomicSources,shared=0):CompleteDecision {
   const D=source.task.targets.filter(target=>target.choice.targetRepresentation!==target.interval.sample.sourceRepresentation),reference=source.tier.previewSource?.reference
-  return {taskStartActivityId:source.task.taskStartActivityId,callEndActivityId:source.task.callEndActivityId,choices:source.task.targets.map(target=>target.choice),lowerTolerance:0.1,
+  return {taskStartActivityId:source.task.taskStartActivityId,callEndActivityId:source.task.callEndActivityId,choices:source.task.targets.map(target=>target.choice),
     plan:{inputTokens:source.task.context.inputTokens,planTokens:50,rewritePosition:10,inputHash:hash(1),planHash:hash(2),
       coverage:D.map((target,index)=>({id:String(target.choice.blockNumber),ranges:[{start:20+index*50,end:40+index*50}],start:20+index*50,end:40+index*50}))},
     economics:{basisActivityId:source.basisActivityId,liveReferences:[],routes:source.cache.routes.map(route=>({routeId:route.routeId,comparisons:route.alternatives.map(alternative=>({source:alternative.source,
@@ -122,7 +122,7 @@ describe('actual asynchronous final decision and fixed economic command bridge',
     try {
       const task=await f.task();f.changes.length=0
       for(const capture of [{...task.capture,choices:[]},{...task.capture,planInputTokens:-1},{...task.capture,liveReferences:[{startActivityId:task.call.startActivityId,participation:'invented'}]}]) await expect(f.store.captureDecisionEconomics(capture as CaptureDecisionEconomics)).rejects.toThrow()
-      const input:CompleteDecision={taskStartActivityId:task.started.taskStartActivityId,callEndActivityId:task.end.endActivityId,choices:task.choices.map(choice=>({...choice,targetRepresentation:'raw',retentionLevel:choice.blockNumber===1 ? 1:4})),lowerTolerance:0.1,plan:null,economics:null}
+      const input:CompleteDecision={taskStartActivityId:task.started.taskStartActivityId,callEndActivityId:task.end.endActivityId,choices:task.choices.map(choice=>({...choice,targetRepresentation:'raw',retentionLevel:choice.blockNumber===1 ? 1:4})),plan:null,economics:null}
       await expect(f.store.completeDecision({...input,choices:[input.choices[0]!]})).rejects.toMatchObject({name:'DomainCommandRejected'})
       expect(f.changes).toEqual([]);expect((await f.store.readIdentity()).sessionId).toBe('decision-source')
       const result=await f.store.completeDecision(input)

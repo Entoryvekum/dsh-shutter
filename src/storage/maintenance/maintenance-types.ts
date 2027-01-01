@@ -10,6 +10,7 @@ import type {
 } from '../primitives.js'
 import type { RawRef, HistoryAnchorReference } from '../core/source-types.js'
 import type {
+  Distillation,
   TaskPreparationBlock,
   PreparedSummaryReference,
   CurrentBlockRating,
@@ -86,6 +87,8 @@ export interface SummaryTaskPreparation extends TaskPreparationSource {
 }
 
 export interface DecisionTaskPreparation extends TaskPreparationSource {
+  readonly openBlock: BlockNumber | null
+  readonly latestUserBlock: BlockNumber | null
   readonly purpose: 'decision'
   readonly context: AcceptedQualityMeasurement & { readonly kind: 'context' }
   readonly history: HistoryAnchorReference
@@ -157,7 +160,11 @@ export interface DecisionTaskStart {
 }
 
 /** Complete final model choices, never an authorization or a caller-selected economic subset. */
-export type DecisionChoice = { readonly blockNumber: BlockNumber; readonly hash: string } & (
+export type DecisionChoice<T = Distillation> = {
+  readonly blockNumber: BlockNumber
+  readonly hash: string
+  readonly distillation?: T | undefined
+} & (
   | { readonly targetRepresentation: 'hidden'; readonly retentionLevel: null }
   | {
       readonly targetRepresentation: Exclude<BlockRepresentation, 'hidden'>
@@ -284,6 +291,8 @@ export interface PrecheckEconomicSources {
   readonly targets: readonly {
     readonly interval: EconomicInterval
     readonly targetRepresentation: Exclude<BlockRepresentation, 'raw'>
+    readonly distilledReduction?: number
+    readonly distilledText?: string
   }[]
   readonly waiting: WaitingAmounts
   readonly tier: {
@@ -328,7 +337,6 @@ export interface DecisionEconomicEvidence {
 }
 
 export interface CompleteDecision extends ReadDecisionTaskSource {
-  readonly lowerTolerance: number
   readonly plan: DecisionPlanReading | null
   readonly economics: DecisionEconomicEvidence | null
 }

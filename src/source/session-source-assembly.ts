@@ -226,7 +226,10 @@ export function assembleFixedOriginalHistoryInput(
  * producer's job, with empty remaining plans represented by its explicit prefix input kind. */
 export function assembleFixedContextPlanInput(
   source: SessionSourceAssemblyInput,
-  choices: readonly Pick<FixedContextPlanChoice, 'captured' | 'targetRepresentation'>[],
+  choices: readonly Pick<
+    FixedContextPlanChoice,
+    'captured' | 'targetRepresentation' | 'distilledText'
+  >[],
   hypotheses: readonly FixedSourceSummary[] = [],
 ): FixedContextPlanInput {
   const eventFor = checkedPrefix(source)
@@ -243,7 +246,7 @@ export function assembleFixedContextPlanInput(
     seen.add(captured)
     if (captured.block.representation === 'hidden')
       throw new Error('A hidden source has no further downgrade')
-    if (!['reduced', 'minimal', 'hidden'].includes(choice.targetRepresentation))
+    if (!['reduced', 'minimal', 'distilled', 'hidden'].includes(choice.targetRepresentation))
       throw new TypeError('Invalid plan target representation')
     if (captured.sources.blockNumber !== captured.block.blockNumber)
       throw new Error('Block sources belong to another block')
@@ -252,7 +255,12 @@ export function assembleFixedContextPlanInput(
     if (captured.sources.receipt !== null) eventFor(captured.sources.receipt)
     const prepared = summaries.get(captured) ?? null
     if (prepared === null) throw new Error('A downgrade plan requires an accepted fixed summary')
-    return Object.freeze({ captured, targetRepresentation: choice.targetRepresentation, prepared })
+    return Object.freeze({
+      captured,
+      targetRepresentation: choice.targetRepresentation,
+      ...(choice.distilledText === undefined ? {} : { distilledText: choice.distilledText }),
+      prepared,
+    })
   })
   return Object.freeze({ ...base, choices: Object.freeze(selected) })
 }

@@ -2,7 +2,7 @@
 
 承接 [计量模块](../modules/measurement.md)。代码主要位于 `src/measurement/`、`src/call/`、`src/storage/accounting/`；调用执行由 runtime/maintenance/source 负责。计数器不制造模型发送或业务完成。
 
-读数用途、缓存估算、原价与费用规则见中层；本篇说明实际输入codec、来源与差异字段、调用与测量对象的接线及接受合同。原文时钟及双指针增量算法见[计量中层§6](../modules/measurement.md#6-前台累计token的双指针增量计算)，Block四档定义见[Block中层](../modules/context-blocks.md)。
+读数用途、缓存估算、原价与费用规则见中层；本篇说明实际输入codec、来源与差异字段、调用与测量对象的接线及接受合同。原文时钟及双指针增量算法见[计量中层§6](../modules/measurement.md#6-前台累计token的双指针增量计算)，Block 各表示的定义见[Block中层](../modules/context-blocks.md)。
 
 ## 1. 五种读数及采用
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 原始历史读数 | 固定原文来源，不采用压缩 carrier 副本 | foreground_history_measurements，评级时钟与历史覆盖 |
 | 普通 context | 固定 I、完整消息/工具/recipe/控制、basis | local_measurements(kind=context)，实际完整长度；未采用的读数可没有质量/历史采用引用 |
-| 块样本 | 同一个普通 context 内切换指定块表示 | raw/reduced/minimal/hidden 的完整上下文长度，prefixContextTokens；完整四档与未摘要raw/hidden分开 |
+| 块样本 | 同一个普通 context 内切换指定块表示 | 各表示的完整上下文长度及 prefixContextTokens。未摘要时测 raw 和 hidden，摘要后增加 reduced 和 minimal。distilled 读数另关联具体决策选择 |
 | 真实 call | 实际发送参数及准确 start/end | kind=call，local输入/输出、独立provider用量及两套费用 |
 | plan / after | task固定I上的完整choices；或最后receipt后的实际prefix+原before控制 | plan证明net；after证明真实整批压缩读数并作为新质量基线，二者不能互换 |
 
@@ -38,7 +38,11 @@
 
 前台和维护调用的实际计量档位随各自的 start 同事务保存，保留省略状态。非调用测量需要重建时，从该次固定输入的控制记录取得计量档位。只有计量档位与请求原值不同时，才在控制差异中写入 `meterEffort`。调用使用 `generationOptionsJson.scalarOverrides`，普通上下文测量使用 `controlOverridesJson`。没有差异时沿用请求原值及其省略状态。无需复制整份配置。迟到结算、重开和 Fork 按各自历史记录重建，缓存比较两侧分别取值。
 
-原始位置以稳定K1/K2及offset解释；独立prefix编码长度不是完整编码中的缓存坐标。块从表示s到t的固定差额 `x=sample[s]−sample[t]`，未摘要体量 `d=raw−hidden` 保留符号；Rfixed来自原样本 sourceFull−prefix。只有未知等待消费者使用 `max(0,d)`。
+原始位置以稳定K1/K2及offset解释；独立prefix编码长度不是完整编码中的缓存坐标。块从表示s到t的固定差额 `x=sample[s]−sample[t]`，未摘要体量 `d=raw−hidden` 保留符号；Rfixed来自原样本 sourceFull−prefix。
+
+提炼沿用决策任务固定的普通 context 及其控制。该 context 的 inputTokens 已包含目标块的 minimal，直接复用为源长度。逐块只替换该块并测量 distilled 对应的完整长度，另取同一输入下的 hidden 长度供详情计算占用。已有同源读数时复用。决策指令、目标清单和补交消息均不参与这些测量，无需重建候选进入等待时的输入。
+
+整批 plan 在本次固定输入上同时应用全部实际降级选择。已采用 distilled 的块日后成为候选时，用实际采用的正文建立新周期的源样本。
 
 动态工具集合必须反映实际固定前缀，不能把未来更新工具计入前缀。
 

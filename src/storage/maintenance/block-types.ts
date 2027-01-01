@@ -35,6 +35,13 @@ export interface BlockSeal {
   readonly foregroundHistoryMeasurementActivityId: ActivityId
 }
 
+export type Distillation = {
+  readonly text: string
+  readonly contextTokens: number
+  readonly hiddenTokens: number
+}
+export type StoredDistillation = Omit<Distillation, 'text'> & { readonly payloadId: string }
+
 /** A cold dictionary identity, not a copy of text/audit in an ordinary status or context read. */
 export interface PreparedSummaryReference {
   readonly completionActivityId: ActivityId
@@ -63,13 +70,14 @@ export interface CurrentBlock {
   readonly endTagSeq: RawSeq | null
   readonly sealActivityId: ActivityId | null
   readonly foregroundHistoryMeasurementActivityId: ActivityId | null
+  readonly distillation?:
+    (StoredDistillation & { readonly taskStartActivityId: ActivityId }) | undefined
   readonly representation: BlockRepresentation
   readonly summary: PreparedSummaryReference | null
   readonly rating: CurrentBlockRating | null
   readonly expiryActivityId: ActivityId | null
   readonly protection: CurrentBlockProtection
   readonly candidateMeasurementActivityId: ActivityId | null
-  readonly unpreparedMeasurementActivityId: ActivityId | null
   readonly volumeMeasurementActivityId: ActivityId | null
   /** Permanent Block evidence, independent of current statistical membership. Prefer the latest
    * complete four-tier sample, otherwise the latest original sample; never combine contexts. */

@@ -68,7 +68,7 @@ function referencedEvent(source: CallInputMaterial, ref: RawRef, cut: RawCut): S
 function targetRange(source: CallInputMaterial, target: Target, cut: RawCut): ShutterSourceRange {
   rawCut(cut)
   blockNumber(target.choice.blockNumber)
-  if (!['reduced', 'minimal', 'hidden'].includes(target.choice.targetRepresentation))
+  if (!['reduced', 'minimal', 'distilled', 'hidden'].includes(target.choice.targetRepresentation))
     throw new TypeError('Application target has no actual downgrade representation')
   for (const ref of target.original) referencedEvent(source, ref, cut)
   const old =

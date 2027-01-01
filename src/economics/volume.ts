@@ -31,6 +31,10 @@ export function validateBlockSample(sample: BlockSample): void {
   }
   for (const name of ['rawContextTokens', 'hiddenContextTokens', 'prefixContextTokens'] as const)
     integer(sample[name], name)
+  if (sample.sourceRepresentation === 'distilled')
+    integer(sample.distilledContextTokens!, 'distilled context tokens')
+  else if (sample.distilledContextTokens !== undefined)
+    throw new Error('Unexpected distilled sample')
   const prepared = sample.ratingActivityId !== null
   if (
     prepared !== (sample.reducedContextTokens !== null) ||
@@ -46,7 +50,7 @@ export function validateBlockSample(sample: BlockSample): void {
     integer(sample.minimalContextTokens!, 'minimal context tokens')
   }
   if (
-    !['raw', 'reduced', 'minimal', 'hidden'].includes(sample.sourceRepresentation) ||
+    !['raw', 'reduced', 'minimal', 'distilled', 'hidden'].includes(sample.sourceRepresentation) ||
     (!prepared && sample.sourceRepresentation !== 'raw')
   )
     throw new Error('Invalid block sample source representation')
@@ -59,13 +63,6 @@ export function sampleVolumeTokens(sample: BlockSample): number {
     BigInt(sample.rawContextTokens) - BigInt(sample.hiddenContextTokens),
     'sample volume',
   )
-}
-
-/** Pure U1-W weight for an already selected unprotected, unprepared interval. */
-export function unpreparedWaitingWeight(sample: BlockSample): number {
-  if (sample.ratingActivityId !== null)
-    throw new Error('Prepared sample cannot enter unknown waiting')
-  return Math.max(0, sampleVolumeTokens(sample))
 }
 
 /** Pure original next-tier difference, independent of a later, deeper model choice. */
@@ -88,6 +85,11 @@ export function nextRepresentationReduction(sample: BlockSample): number {
       return exactInteger(
         BigInt(sample.minimalContextTokens!) - BigInt(sample.hiddenContextTokens),
         'minimal reduction',
+      )
+    case 'distilled':
+      return exactInteger(
+        BigInt(sample.distilledContextTokens!) - BigInt(sample.hiddenContextTokens),
+        'distilled reduction',
       )
     case 'hidden':
       throw new Error('Hidden sample cannot enter a downgrade interval')
@@ -113,6 +115,9 @@ export function representationTokens(
       if (sample.minimalContextTokens === null)
         throw new Error('Minimal representation lacks its fixed sample')
       return sample.minimalContextTokens
+    case 'distilled':
+      if (sample.distilledContextTokens === undefined) throw new Error('Missing distilled source')
+      return sample.distilledContextTokens
     default:
       throw new Error('Unknown sample representation')
   }
@@ -126,15 +131,18 @@ export function validatePreparationVolume(stats: SessionStatistics, volume: Volu
     'summarizedBlocks',
     'reducedBlocks',
     'minimalBlocks',
+    'distilledBlocks',
     'hiddenBlocks',
     'completedCompressions',
-    'unpreparedWaitingTokens',
   ] as const)
     integer(stats[field], field)
   signedInteger(stats.compressibleTokens, 'compressible tokens')
   if (
     stats.summarizedBlocks > stats.sealedBlocks ||
-    BigInt(stats.reducedBlocks) + BigInt(stats.minimalBlocks) + BigInt(stats.hiddenBlocks) >
+    BigInt(stats.reducedBlocks) +
+      BigInt(stats.minimalBlocks) +
+      BigInt(stats.distilledBlocks) +
+      BigInt(stats.hiddenBlocks) >
       BigInt(stats.summarizedBlocks)
   ) {
     throw new Error('Inconsistent block statistics')

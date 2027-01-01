@@ -86,7 +86,7 @@ export function routeId(value: number): RouteId {
   return value as RouteId
 }
 
-export type BlockRepresentation = 'raw' | 'reduced' | 'minimal' | 'hidden'
+export type { BlockRepresentation } from '../maintenance/block.js'
 
 export type RetentionLevel = 0 | 1 | 2 | 3 | 4
 

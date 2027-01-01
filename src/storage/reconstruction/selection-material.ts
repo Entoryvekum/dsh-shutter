@@ -71,20 +71,16 @@ function rootSource(root: InitializationRootSource, input: TargetReconstructionI
   for (const [index, group] of root.zeroGroups.entries()) {
     exact(
       group,
-      'activityId,compressibleTokenCalls,compressibleTokens,priceActivityId,routeId,tierOrdinal,unpreparedTokenCalls,' +
-        'unpreparedWaitingTokens',
+      'activityId,compressibleTokenCalls,compressibleTokens,priceActivityId,routeId,tierOrdinal',
     )
     if (
       group.activityId !== price.activityId ||
       group.priceActivityId !== price.activityId ||
       group.routeId !== price.rule.routeId ||
       group.tierOrdinal !== price.rule.tiers[index]!.tierOrdinal ||
-      [
-        group.compressibleTokens,
-        group.unpreparedWaitingTokens,
-        group.compressibleTokenCalls,
-        group.unpreparedTokenCalls,
-      ].some((value) => value !== 0 || Object.is(value, -0))
+      [group.compressibleTokens, group.compressibleTokenCalls].some(
+        (value) => value !== 0 || Object.is(value, -0),
+      )
     )
       throw new Error('Initialization root lost its actual all-tier zero evidence')
   }

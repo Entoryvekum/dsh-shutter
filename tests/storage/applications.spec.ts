@@ -220,7 +220,7 @@ describe('permanent pending sources and actual before adoption',()=>{
     const f=await fixture(), late=f.task(), {d}=f.complete()
     const pending=readPendingApplications(f.db,{decisionActivityId:d}),before=count(f)
     const input={taskStartActivityId:late.started.taskStartActivityId,callEndActivityId:late.end.endActivityId,
-      lowerTolerance:0.1,plan:null,economics:null}
+      plan:null,economics:null}
     for(const choices of [late.choices,late.choices.map(c=>({...c,targetRepresentation:'raw' as const,retentionLevel:2 as const}))])
       expect(()=>completeDecision(f.db,{...input,choices})).toThrow('pending replacement')
     expect(count(f)).toBe(before)

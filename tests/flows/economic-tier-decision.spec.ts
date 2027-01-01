@@ -181,14 +181,14 @@ it.each([1, 2])(
       expect(decision.amounts.Kcache.amount).toBe(factor * (40000 + rewrittenBill - warmBill))
       expect(precheck).toMatchObject({
         benefit: factor * saved * (0.25 * waitingCalls + 0.75) + expectedJ,
-        threshold: 0.9 * factor * (40000 + 0.75 * originalBudget),
+        threshold: factor * (40000 + 0.75 * originalBudget),
       })
       expect(comparison()).toBeUndefined()
       expect(decision.amounts.Bnow.amount).toBe(0)
       const withoutTierCorrection = decision.amounts.Hkv.amount! + decision.amounts.Bnow.amount!
-      expect(withoutTierCorrection).toBeLessThan(0.9 * decision.amounts.Kcache.amount!)
+      expect(withoutTierCorrection).toBeLessThan(decision.amounts.Kcache.amount!)
       expect(withoutTierCorrection + expectedJ).toBeGreaterThan(
-        0.9 * decision.amounts.Kcache.amount!,
+        decision.amounts.Kcache.amount!,
       )
       expect(decision.tierTerms).toEqual([
         expect.objectContaining({

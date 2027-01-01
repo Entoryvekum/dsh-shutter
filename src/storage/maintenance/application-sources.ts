@@ -1,3 +1,4 @@
+import { validRecordedChoice } from '../../maintenance/block.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { readDecisionContextSource, validateDecisionCallEnd } from './decision-sources.js'
 import { readContextControls } from '../accounting/context-source.js'
@@ -43,10 +44,10 @@ export function validateApplicationSource(
   )
     throw new Error('Application lost its original target sample')
   const sample = readBlockSample(database, selected)
-  const levels = ['raw', 'reduced', 'minimal', 'hidden']
   const choice = text(row.targetRepresentation)
   if (
-    levels.indexOf(choice) <= levels.indexOf(sample.sourceRepresentation) ||
+    choice === sample.sourceRepresentation ||
+    !validRecordedChoice(sample.sourceRepresentation, choice, row.distilledPayloadId !== null) ||
     sample.ratingActivityId === null ||
     sample.basisActivityId > original.basis
   )
@@ -73,7 +74,7 @@ function readApplicationAuthorization(
   const row = database
     .prepare(
       'SELECT authorization.blockNumber,choice.targetRepresentation,' +
-        'choice.retentionLevel,decision.decisionKey,\n      actual.kind AS ' +
+        'choice.retentionLevel,choice.distilledPayloadId,decision.decisionKey,\n      actual.kind AS ' +
         'decisionKind,actual.resultOfActivityId AS taskId,\n      ' +
         'task.endActivityId AS taskEnd,task.contextMeasurementActivityId,' +
         'context.kind AS contextKind,context.basisActivityId AS inputBasis,' +

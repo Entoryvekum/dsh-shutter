@@ -125,6 +125,9 @@ export function evaluateFixedEconomicSources(
     return {
       sample,
       targetRepresentation: choice.targetRepresentation,
+      ...(choice.distilledReduction === undefined
+        ? {}
+        : { distilledReduction: choice.distilledReduction }),
       rangeStart: coverage.start,
       rangeEnd: coverage.end,
     }
@@ -172,7 +175,6 @@ export function evaluateFixedEconomicSources(
   const quality = readQualityContribution(source.quality, cache.Kcache)
   const comparison = combineEconomicAmounts({
     Hkv: H.Hkv,
-    Hu: H.Hu,
     J: tier,
     Bnow: cache.Bnow,
     Hquality: quality.contribution,

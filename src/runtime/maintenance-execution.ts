@@ -10,7 +10,6 @@ import { MaintenanceTaskFailure } from '../maintenance/maintenance-task-failure.
 import { MaintenanceTaskStopped } from '../maintenance/maintenance-task-stop.js'
 import { observeMaintenance } from '../maintenance/maintenance-events.js'
 import type { MaintenanceErrorRequest } from '../maintenance/maintenance-events.js'
-import type { RolloverTolerance } from '../maintenance/preparation-schedule.js'
 import { readRuntimePrice } from './runtime-prices.js'
 import type { RuntimePrices } from './runtime-prices.js'
 import type { SessionSourceIntake } from '../source/session-source-intake.js'
@@ -40,7 +39,6 @@ export interface MaintenanceExecutionOptions {
   readonly slots: RuntimeExecutionSlots
   readonly controls: RuntimeRequestControls
   readonly prices: RuntimePrices
-  readonly tolerance: RolloverTolerance
   readonly firstManaged: RawCut
   readonly onFailure: (cause: unknown) => void
 }
@@ -61,7 +59,6 @@ export class MaintenanceExecution {
   private readonly slots: RuntimeExecutionSlots
   private readonly controls: RuntimeRequestControls
   private readonly prices: RuntimePrices
-  private readonly tolerance: RolloverTolerance
   private readonly firstManaged: RawCut
   private readonly fail: (cause: unknown) => void
 
@@ -74,7 +71,6 @@ export class MaintenanceExecution {
     this.slots = options.slots
     this.controls = options.controls
     this.prices = options.prices
-    this.tolerance = options.tolerance
     this.firstManaged = options.firstManaged
     this.fail = options.onFailure
   }
@@ -249,7 +245,6 @@ export class MaintenanceExecution {
               price,
               controls: captureRequestControls({ ...controls, purpose: 'compaction' }),
             },
-            this.tolerance.lower,
             signal,
           ),
         (result) => result !== null,

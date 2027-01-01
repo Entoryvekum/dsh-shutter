@@ -22,7 +22,7 @@ export function interval(value = sample()): EconomicInterval { return { sample: 
 
 export function tail(rule = price(), overrides: Partial<WaitingGroupTail> = {}): WaitingGroupTail {
   return { activityId: activityId(90), routeId: rule.routeId, priceActivityId: rule.activityId, tierOrdinal: 0,
-    compressibleTokens: 100, unpreparedWaitingTokens: 200, compressibleTokenCalls: 300, unpreparedTokenCalls: 600, ...overrides }
+    compressibleTokens: 100, compressibleTokenCalls: 300, ...overrides }
 }
 
 /** Real global order determines all three ordinals independently of the implementation under test. */
@@ -52,6 +52,6 @@ export function selectedGroups(rules: readonly PriceRule[], members: readonly Ec
 }
 
 export function statistics(overrides: Partial<SessionStatistics> = {}): SessionStatistics {
-  return { sealedBlocks: 3, summarizedBlocks: 1, reducedBlocks: 0, minimalBlocks: 0, hiddenBlocks: 0,
-    completedCompressions: 0, compressibleTokens: 0, unpreparedWaitingTokens: 20_000, ...overrides }
+  return { sealedBlocks: 3, summarizedBlocks: 1, reducedBlocks: 0, minimalBlocks: 0, distilledBlocks: 0, hiddenBlocks: 0,
+    completedCompressions: 0, compressibleTokens: 0, ...overrides }
 }

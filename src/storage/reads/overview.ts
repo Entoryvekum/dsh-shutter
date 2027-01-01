@@ -90,8 +90,8 @@ export interface Overview {
 function readStatistics(database: DatabaseSync): SessionStatistics {
   const row = database
     .prepare(
-      'SELECT sealedBlocks,summarizedBlocks,reducedBlocks,minimalBlocks,hiddenBlocks,completedCompressions,' +
-        'compressibleTokens,unpreparedWaitingTokens FROM session_statistics LIMIT 1',
+      'SELECT sealedBlocks,summarizedBlocks,reducedBlocks,minimalBlocks,distilledBlocks,hiddenBlocks,completedCompressions,' +
+        'compressibleTokens FROM session_statistics LIMIT 1',
     )
     .get()
   if (row === undefined) throw new Error('Managed overview lost its accepted session statistics')
@@ -100,14 +100,17 @@ function readStatistics(database: DatabaseSync): SessionStatistics {
     summarizedBlocks: integer(row.summarizedBlocks),
     reducedBlocks: integer(row.reducedBlocks),
     minimalBlocks: integer(row.minimalBlocks),
+    distilledBlocks: integer(row.distilledBlocks),
     hiddenBlocks: integer(row.hiddenBlocks),
     completedCompressions: integer(row.completedCompressions),
     compressibleTokens: signedInteger(row.compressibleTokens),
-    unpreparedWaitingTokens: integer(row.unpreparedWaitingTokens),
   }
   if (
     result.summarizedBlocks > result.sealedBlocks ||
-    BigInt(result.reducedBlocks) + BigInt(result.minimalBlocks) + BigInt(result.hiddenBlocks) >
+    BigInt(result.reducedBlocks) +
+      BigInt(result.minimalBlocks) +
+      BigInt(result.distilledBlocks) +
+      BigInt(result.hiddenBlocks) >
       BigInt(result.summarizedBlocks)
   ) {
     throw new Error('Accepted overview statistics contradict their sealed/summary inventory')
@@ -461,6 +464,7 @@ export function readOverview(database: DatabaseSync): Overview {
         statistics.sealedBlocks -
         statistics.reducedBlocks -
         statistics.minimalBlocks -
+        statistics.distilledBlocks -
         statistics.hiddenBlocks,
       volume: {
         pendingTokens: signedInteger(row.pendingTokens),

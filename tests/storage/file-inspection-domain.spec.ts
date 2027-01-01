@@ -59,7 +59,7 @@ describe('current-format inspection without full historical certification',()=>{
       expect(queries.filter(sql=>/FROM blocks/i.test(sql)&&!/WHERE|ORDER BY number DESC LIMIT 1/.test(sql))).toEqual([])
       const collection=queries.find(sql=>sql.startsWith('SELECT number FROM blocks WHERE candidateMeasurementActivityId'))!
       const plan=f.db.prepare('EXPLAIN QUERY PLAN '+collection).all().map(row=>String(row.detail)).join('\n')
-      for(const index of ['blocks_candidates','blocks_unprepared','blocks_missing_summary']) expect(plan).toContain('USING INDEX '+index)
+      for(const index of ['blocks_candidates','blocks_missing_summary']) expect(plan).toContain('USING INDEX '+index)
       // Ordinary inspection validates only touched roots/current sources, not unrelated
       // historical consistency. This dangling old fact remains the later consumer's error.
       f.db.exec('PRAGMA foreign_keys=OFF')

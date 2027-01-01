@@ -64,7 +64,7 @@ class EntryAdapter extends LlmAdapter {
   }
 }
 
-async function entryFixture(name: string, beforeResponse?: () => Promise<void>, response?: (request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>, rolloverTolerance?: { upper: number; lower: number }, sqlTarget?: string) {
+async function entryFixture(name: string, beforeResponse?: () => Promise<void>, response?: (request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>, rolloverTolerance?: { upper: number }, sqlTarget?: string) {
   const directory = await mkdtemp(join(fixtureDirectory, `${name}-`))
   const config = { storageRoot: join(directory, 'shutter'), persistenceRoot: join(directory, 'sessions'), ui: false,
     ...(rolloverTolerance === undefined ? {} : { rolloverTolerance }),
@@ -1074,7 +1074,7 @@ describe('actual Runtime M2 preparation entry', () => {
       if (++decisions <= failures) throw new LlmError('Actual foreground decision AUTH', 'AUTH')
       retryEntered.resolve(); await retryPermit.promise
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
+      return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-foreground-retry'), agentOptions: route })
@@ -1178,7 +1178,7 @@ describe('actual Runtime M2 preparation entry', () => {
       const instruction = texts.findLast(text => text.includes('Targets (locate each block by its number and hash):\n'))
       if (instruction === undefined) throw new Error('Unhandled actual Decision lost its targets')
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })))
+      return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })))
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-retired-unhandled-error'), agentOptions: route })
     // The existing public Cordis exporter receives the actual TF object only after its
@@ -1483,7 +1483,7 @@ describe('actual Runtime M2 preparation entry', () => {
           { type: 'usage', usage: { inputTokens: 17, outputTokens: 11, cacheReadTokens: 0, cacheWriteTokens: 0 } }, { type: 'finish', reason: { kind: 'stop' } }]
       }
       decisions++; throw new LlmError('Actual concurrent foreground AUTH', 'AUTH')
-    }, { upper: 100, lower: 0.9 })
+    }, { upper: 100 })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-dual-failure-silence'), agentOptions: route })
     // This case owns its actual cleanup once; both finally and Vitest's timeout hook join it.
     let stopping = false, cleanupActual: Promise<void> | undefined, primary: { readonly cause: unknown } | undefined
@@ -1592,9 +1592,9 @@ describe('actual Runtime M2 preparation entry', () => {
       // Holding the later UI answer still puts actual silence after authorization.
       await errorEntered.promise
       const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
-      return decisionJsonChunks(targets.map(target => ({ ...target, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
+      return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
-    }, { upper: 100, lower: 0.9 })
+    }, { upper: 100 })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-authorized-silence'), agentOptions: route })
     // This case owns its actual cleanup once; both finally and Vitest's timeout hook join it.
     let stopping = false, cleanupActual: Promise<void> | undefined, primary: { readonly cause: unknown } | undefined
@@ -2278,11 +2278,11 @@ describe('actual Runtime M2 preparation entry', () => {
       const db = new DatabaseSync(sessionPaths(root, handle.agent.id).databasePath, { readOnly: true })
       let firstSample
       try {
-        const first = db.prepare('SELECT volumeMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=1').get()!
+        const first = db.prepare('SELECT volumeMeasurementActivityId,candidateMeasurementActivityId FROM blocks WHERE number=1').get()!
         firstSample = first.volumeMeasurementActivityId
         expect(firstSample).toEqual(expect.any(Number))
-        expect(first.unpreparedMeasurementActivityId).toBeNull()
-        expect(during.statistics.unpreparedWaitingTokens).toBe(0)
+        expect(first.candidateMeasurementActivityId).toBeNull()
+        expect(during.statistics.compressibleTokens).toBe(0)
         expect(db.prepare('SELECT COUNT(*) n FROM summary_batches').get()!.n).toBe(1)
         expect(db.prepare('SELECT COUNT(*) n FROM summary_targets').get()!.n).toBe(1)
       } finally { db.close() }

@@ -17,7 +17,7 @@ export interface ReplacementCarrierMarker {
   readonly ownerSessionId: string
   readonly number: number
   readonly hash: string
-  readonly representation: 'reduced' | 'minimal' | 'hidden'
+  readonly representation: 'reduced' | 'minimal' | 'distilled' | 'hidden'
 }
 export interface ReplacementCarrier {
   readonly marker: ReplacementCarrierMarker
@@ -35,7 +35,7 @@ declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Only current visible receipts use the user-message producer marker. */
     'shutter-block-representation': ReplacementCarrierMarker & {
-      readonly representation: 'reduced' | 'minimal'
+      readonly representation: 'reduced' | 'minimal' | 'distilled'
     }
   }
 }
@@ -87,6 +87,7 @@ function marker(value: unknown): ReplacementCarrierMarker {
   if (
     input.representation !== 'reduced' &&
     input.representation !== 'minimal' &&
+    input.representation !== 'distilled' &&
     input.representation !== 'hidden'
   )
     throw new TypeError('Invalid Shutter carrier representation')
@@ -137,10 +138,14 @@ export function buildReplacementCarrier(input: {
     })
   }
   const body = text(input.text)
+  if (source.representation === 'distilled' && !body.trim())
+    throw new Error('Distilled text cannot be blank')
   if (source.representation === 'minimal' && body.length === 0)
     throw new TypeError('Minimal Shutter carrier requires its accepted nonempty body')
   const [start, end] = wrappers(source)
-  const visible: ReplacementCarrierMarker & { readonly representation: 'reduced' | 'minimal' } = {
+  const visible: ReplacementCarrierMarker & {
+    readonly representation: 'reduced' | 'minimal' | 'distilled'
+  } = {
     ...source,
     representation: source.representation,
   }
@@ -197,6 +202,8 @@ export function readShutterCarrier(message: Message): ReplacementCarrier | undef
   )
     throw new TypeError('Shutter carrier body differs from its exact block wrapper')
   const result = body.slice(start.length, body.length - end.length)
+  if (parsed.representation === 'distilled' && !result.trim())
+    throw new Error('Distilled text cannot be blank')
   if (parsed.representation === 'minimal' && result.length === 0)
     throw new TypeError('Minimal Shutter carrier requires its accepted nonempty body')
   return Object.freeze({ marker: parsed, text: result })

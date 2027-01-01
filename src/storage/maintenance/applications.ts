@@ -1,3 +1,4 @@
+import { readDistillation } from './distillation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { canonicalJson } from '../core/canonical-json.js'
 import {
@@ -271,7 +272,7 @@ function targetSource(
   const row = database
     .prepare(
       'SELECT sample.*,context.basisActivityId,actual.kind,contextParent.kind' +
-        ' AS contextKind,choice.targetRepresentation,choice.retentionLevel\n    FROM' +
+        ' AS contextKind,choice.targetRepresentation,choice.retentionLevel,choice.distilledPayloadId,choice.distilledContextTokens,choice.distilledHiddenTokens\n    FROM' +
         ' decision_task_targets AS target JOIN activities AS decision ON' +
         ' decision.resultOfActivityId=target.taskStartActivityId AND' +
         ' decision.activityId=?\n    LEFT JOIN block_measurements AS sample ON' +
@@ -311,7 +312,12 @@ function targetSource(
   if (receipt !== null && receipt.source.seq >= cut)
     throw new Error('Application surface escapes its actual raw cut')
   const representation = row.targetRepresentation
-  if (representation !== 'reduced' && representation !== 'minimal' && representation !== 'hidden')
+  if (
+    representation !== 'reduced' &&
+    representation !== 'minimal' &&
+    representation !== 'distilled' &&
+    representation !== 'hidden'
+  )
     throw new Error('Authorized application has no downgrade choice')
   const identity = { blockNumber: blockNumber(number), hash: text(current.hash) }
   const choice: ApplicationTarget['choice'] =
@@ -319,6 +325,9 @@ function targetSource(
       ? { ...identity, targetRepresentation: representation, retentionLevel: null }
       : {
           ...identity,
+          ...(representation === 'distilled'
+            ? { distillation: readDistillation(database, row) }
+            : {}),
           targetRepresentation: representation,
           retentionLevel: integer(row.retentionLevel) as 1 | 2 | 3 | 4,
         }
@@ -642,7 +651,12 @@ export function projectReplacementCurrent(database: DatabaseSync, id: ActivityId
   if (current === undefined || current.representation !== previous)
     throw new Error('Receipt projection changed its original authorized representation')
   const representation = row!.targetRepresentation
-  if (representation !== 'reduced' && representation !== 'minimal' && representation !== 'hidden')
+  if (
+    representation !== 'reduced' &&
+    representation !== 'minimal' &&
+    representation !== 'distilled' &&
+    representation !== 'hidden'
+  )
     throw new Error('Receipt projection lost its authorized downgrade choice')
   if (representation === 'hidden') {
     if (
@@ -678,6 +692,7 @@ export function projectReplacementCurrent(database: DatabaseSync, id: ActivityId
     raw: null,
     reduced: 'reducedBlocks',
     minimal: 'minimalBlocks',
+    distilled: 'distilledBlocks',
     hidden: 'hiddenBlocks',
   } as const
   const old = columns[previous]
@@ -856,7 +871,7 @@ function readReplacementAcceptanceSource(
     throw new DomainCommandRejected('Replacement requires its actual adopted before')
   const choice = database
     .prepare(
-      'SELECT targetRepresentation,retentionLevel FROM decision_choices WHERE' +
+      'SELECT targetRepresentation,retentionLevel,distilledPayloadId FROM decision_choices WHERE' +
         ' decisionActivityId=? AND blockNumber=?',
     )
     .get(input.decisionActivityId, input.blockNumber)
@@ -880,7 +895,13 @@ function readReplacementAcceptanceSource(
     const body = promised(() =>
       readPayloadSource(
         database,
-        text(representation === 'reduced' ? current.reducedId : current.minimalId),
+        text(
+          representation === 'distilled'
+            ? choice.distilledPayloadId
+            : representation === 'reduced'
+              ? current.reducedId
+              : current.minimalId,
+        ),
       ),
     )
     if (typeof body !== 'string')

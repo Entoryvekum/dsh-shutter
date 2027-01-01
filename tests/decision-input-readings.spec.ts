@@ -89,7 +89,7 @@ async function fixture(options: { system?: string; tools?: boolean; file?: boole
     ratingActivityId: activityId(150), sourceRepresentation: 'raw', rawContextTokens: 200, reducedContextTokens: 150, minimalContextTokens: 100, hiddenContextTokens: 50, prefixContextTokens: 10 }
   const captured: CapturedBlock = { block: { blockNumber: blockNumber(1), hash, startTagSeq: rawSeq(start.seq), endTagSeq: rawSeq(end.seq), sealActivityId: activityId(70),
     foregroundHistoryMeasurementActivityId: activityId(69), representation: 'raw', summary: prepared.summary, rating: prepared.rating, expiryActivityId: activityId(220),
-    protection: { latestUserInputActivityId: null, openToolCallIds: [] }, candidateMeasurementActivityId: sample.activityId, unpreparedMeasurementActivityId: null, volumeMeasurementActivityId: null, sample: sample },
+    protection: { latestUserInputActivityId: null, openToolCallIds: [] }, candidateMeasurementActivityId: sample.activityId, volumeMeasurementActivityId: null, sample: sample },
   sources: { blockNumber: blockNumber(1), raw: originals.map(ref), receipt: null } }
   const input: FixedContextPlanInput = { capture: { basisActivityId: activityBasis(300), dependsOnActivityId: ref(session.snapshotEvents().at(-1)!).activityId,
     rawEnd: sourceCut, firstManagedRawBoundary: rawCut(firstManaged), blocks: [captured] }, surface: modelSurfaceFixture(session), rawPrefix: session.snapshotEvents(), controls: nativeRequestControls(controls),

@@ -518,6 +518,7 @@ test('Automatic preparation stays active across a user stop, and later requests 
     processed: 1,
     reduced: 1,
     minimal: 0,
+    distilled: 0,
     hidden: 0,
     compressions: 1,
   })
@@ -545,7 +546,8 @@ test('Automatic preparation stays active across a user stop, and later requests 
     sample.minimalContextTokens,
   ].map((tokens) => String(tokens - sample.hiddenContextTokens))
   assert.deepEqual(cells.slice(4, 7), sizes)
-  assert.equal(cells[7], '无')
+  assert.equal(cells[7], '未提炼')
+  assert.equal(cells[8], '无')
   assert.doesNotMatch(await content.innerText(), /SQL|rawEnd|basis|Hkv|Hu|provider|context A|测量记录/)
   await text(content, '数据来源').click()
   const sources = content.locator('details table tbody tr').first()
@@ -736,8 +738,10 @@ test('Footer shows the corrected local context and the last real decision compar
   await visible(text(page, 'Ready for later.'))
   await visible(activity(page, 'summary').getByText('异步摘要已完成'))
   const check = async (kind, expected) => {
-    const [reading] = f.rows(id, `SELECT inputTokens FROM local_measurements WHERE kind='${kind}' ORDER BY activityId DESC LIMIT 1`)
+    // Open the public status before taking the independent SQLite read lock.
+    // A rendered assistant message can still precede its settlement transaction.
     await statistics(page)
+    const [reading] = f.rows(id, `SELECT inputTokens FROM local_measurements WHERE kind='${kind}' ORDER BY activityId DESC LIMIT 1`)
     await visible(text(panel(page), '本地上下文'))
     await visible(text(panel(page), '压缩阈值已用'))
     await visible(text(panel(page), 'hidden'))
@@ -763,7 +767,7 @@ test('Footer shows the corrected local context and the last real decision compar
   await f.configure({ foreground: { text: 'Cost recorded.' } })
   await send(page, 'Check the threshold.')
   await visible(text(page, 'Cost recorded.'))
-  const percent = (100 * waiting * tokenCorrection / (0.9 * fixedCost)).toFixed(2) + '%'
+  const percent = (100 * waiting * tokenCorrection / fixedCost).toFixed(2) + '%'
   await check('context', percent)
   assert.equal(f.rows(id, 'SELECT * FROM decision_tasks').length, 0)
   await force(page)
@@ -1624,4 +1628,55 @@ test('The standard Web preset delegates through subagent_fork with independent m
   await send(page, 'Continue on the parent.')
   await visible(text(page, 'Parent can still work.'))
   assert.equal((await f.requests()).at(-1).sessionId, parent)
+})
+
+test('Distilled knowledge opens from its receipt in block details without another model request', async (t) => {
+  const f = await fixture(t, { fixedCost: 1e10, tokenCorrection: 4 })
+  const { page } = f
+  const lesson = 'Wait for confirmed release before retrying a write.'
+  await f.configure({ foreground: archive })
+  await send(page, 'Remember the write rule')
+  await visible(button(page, fork))
+  await force(page)
+  await f.configure({
+    preparation: { reduced: 'Repeated experiments. '.repeat(200) + lesson, minimal: 'Earlier runs failed. '.repeat(14) + lesson },
+    foreground: { text: 'Saved.' },
+  })
+  await send(page, 'Prepare the memory')
+  await visible(text(page, 'Saved.'))
+  await visible(activity(page, 'summary').getByText('异步摘要已完成'))
+  for (const [representation, repeat] of [['reduced', 2500], ['minimal', 9000]]) {
+    await force(page)
+    await f.configure({
+      preparation: { level: 4 },
+      decision: { representation },
+      foreground: { text: ' Age ' + representation + ' now.', repeat, chunkChars: 65536, delayMs: 0 },
+    })
+    await send(page, 'Choose ' + representation)
+    await visible(page.getByText(new RegExp('Age ' + representation + ' now. Age')).last())
+  }
+  await force(page)
+  await f.configure({
+    preparation: { level: 4 },
+    decision: { representation: 'distilled', lesson },
+    foreground: { text: 'Lesson retained.' },
+  })
+  await send(page, 'Keep the rule')
+  await visible(text(page, 'Lesson retained.'))
+  const trace = await f.requests()
+  assert.match(messages(trace.at(-1)), /\|distilled>/)
+  await statistics(page)
+  await assertStats(page, { minimal: 0, distilled: 1, compressions: 3 })
+  await button(page, '详细状态').click()
+  const content = modal(page)
+  await visible(text(content, 'distilled 长度'))
+  const id = trace[0].sessionId
+  const [adopted] = f.rows(id, `SELECT distilledContextTokens, distilledHiddenTokens FROM decision_choices
+    JOIN replacement_receipts USING(decisionActivityId, blockNumber)
+    WHERE blockNumber=1 AND targetRepresentation='distilled'`)
+  const row = content.locator('table').filter({ hasText: 'distilled 长度' }).locator('tbody tr').first()
+  assert.equal(await row.locator('td').nth(7).textContent(), String(adopted.distilledContextTokens - adopted.distilledHiddenTokens))
+  await text(content, '块 #1 · distilled').click()
+  await visible(text(content, lesson))
+  assert.equal((await f.requests()).length, trace.length)
 })

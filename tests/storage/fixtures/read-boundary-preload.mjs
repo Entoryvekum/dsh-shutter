@@ -27,7 +27,7 @@ if(workerThreads.isMainThread) {
   const restoreSqlite=observeSqliteDatabases(database=>{
     actual=database // Production retains actual close ownership; this scope only observes it.
     hooks.push(hookInstanceMethod(database,'prepare',{after(statement,[sql]){
-      if(sql==='SELECT sealedBlocks,summarizedBlocks,reducedBlocks,minimalBlocks,hiddenBlocks,completedCompressions,compressibleTokens,unpreparedWaitingTokens FROM session_statistics LIMIT 1') hooks.push(hookInstanceMethod(statement,'get',{before(){
+      if(sql==='SELECT sealedBlocks,summarizedBlocks,reducedBlocks,minimalBlocks,distilledBlocks,hiddenBlocks,completedCompressions,compressibleTokens FROM session_statistics LIMIT 1') hooks.push(hookInstanceMethod(statement,'get',{before(){
           if(Atomics.compareExchange(state,0,0,1)===0) {
             Atomics.notify(state,0)
             while(Atomics.load(state,1)===0) Atomics.wait(state,1,0)

@@ -15,18 +15,17 @@ function exception(event = 90, overrides: Partial<SettlementEvidence> = {}): Set
 }
 
 describe('grouped original-price waiting amounts', () => {
-  it('reads P/V instead of old group Q snapshots and preserves signed contributions across original prices', () => {
+  it('reads P instead of old group Q snapshots and preserves signed contributions across original prices', () => {
     const newer = price({ activityId: activityId(40), tiers: [{ tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 2, missPrice: 3, outputPrice: 1 }] })
     const result = readWaitingAmounts(grouped({ prices: [price(), newer], groups: [
       tail(price(), { compressibleTokens: -999, compressibleTokenCalls: 300 }),
-      tail(newer, { compressibleTokens: 999, compressibleTokenCalls: -100, unpreparedTokenCalls: 10 }),
+      tail(newer, { compressibleTokens: 999, compressibleTokenCalls: -100 }),
     ] }))
     expect(result.Hkv).toEqual({ status: 'known', amount: 300 * 0.25 - 100 * 2, knownSubtotal: -125 })
-    expect(result.Hu.amount).toBe(600 * 0.25 + 10 * 2)
   })
 
   it('keeps proven empty group tails and free prices as known zero', () => {
-    expect(readWaitingAmounts(grouped({ groups: [tail(price(), { activityId: null, compressibleTokenCalls: 0, unpreparedTokenCalls: 0 })] })).Hkv).toEqual({ status: 'known', amount: 0, knownSubtotal: 0 })
+    expect(readWaitingAmounts(grouped({ groups: [tail(price(), { activityId: null, compressibleTokenCalls: 0 })] })).Hkv).toEqual({ status: 'known', amount: 0, knownSubtotal: 0 })
     const free = price({ tiers: [{ tierOrdinal: 0, lowerBoundTokens: 0, hitPrice: 0, missPrice: 1, outputPrice: 1 }] })
     expect(readWaitingAmounts(grouped({ prices: [free], groups: [tail(free)] })).Hkv.amount).toBe(0)
   })
@@ -43,7 +42,6 @@ describe('grouped original-price waiting amounts', () => {
     expect(() => readWaitingAmounts(grouped({ prices: [price({ activityId: activityId(101) })] }))).toThrow()
     expect(() => readWaitingAmounts(grouped({ groups: [tail(price(), { priceActivityId: activityId(3) })] }))).toThrow('Original price source')
     expect(() => readWaitingAmounts(grouped({ groups: [tail(price(), { activityId: null })] }))).toThrow('Empty group tail')
-    expect(() => readWaitingAmounts(grouped({ groups: [tail(price(), { unpreparedTokenCalls: -1 })] }))).toThrow()
   })
 })
 
@@ -59,15 +57,11 @@ describe('missing original-price exception E', () => {
     expect(readWaitingAmounts({ ...input, intervals: [] }).Hkv.amount).toBe(75)
   })
 
-  it('uses strict entry < settlement and independent nonnegative unknown waiting weights', () => {
+  it('uses strict entry < settlement and rejects unprepared volume samples as economic intervals', () => {
     const entryAtEnd = interval(sample({ basisActivityId: activityBasis(90), contextMeasurementActivityId: activityId(110), activityId: activityId(130) }))
     expect(readWaitingAmounts(grouped({ intervals: [entryAtEnd], exceptions: [exception()] })).Hkv.status).toBe('known')
     const unknown = interval(unprepared({ basisActivityId: activityBasis(40) }))
-    const result = readWaitingAmounts(grouped({ intervals: [unknown], exceptions: [exception()] }))
-    expect(result.Hkv.status).toBe('known')
-    expect(result.Hu).toEqual({ status: 'unknown', amount: null, knownSubtotal: 150 })
-    const negativeVolume = interval(unprepared({ basisActivityId: activityBasis(40), rawContextTokens: 799 }))
-    expect(readWaitingAmounts(grouped({ intervals: [negativeVolume], exceptions: [exception()] })).Hu.status).toBe('known')
+    expect(() => readWaitingAmounts(grouped({ intervals: [unknown], exceptions: [exception()] }))).toThrow()
   })
 
   it('can price a missing tier only when its complete original rule has one identical hit rate', () => {
@@ -76,7 +70,7 @@ describe('missing original-price exception E', () => {
       { tierOrdinal: 1, lowerBoundTokens: 100, hitPrice: 0.25, missPrice: 3, outputPrice: 1 },
     ] })
     const source = exception(90, { priceActivityId: same.activityId, priceEvidenceOrdinal: 1 })
-    const input = grouped({ prices: [same], groups: [tail(same), tail(same, { tierOrdinal: 1, activityId: null, compressibleTokenCalls: 0, unpreparedTokenCalls: 0 })], intervals: [positive], exceptions: [source] })
+    const input = grouped({ prices: [same], groups: [tail(same), tail(same, { tierOrdinal: 1, activityId: null, compressibleTokenCalls: 0 })], intervals: [positive], exceptions: [source] })
     expect(readWaitingAmounts(input).Hkv.amount).toBe(75 + 500 * 0.25)
     const different = { ...same, tiers: [same.tiers[0]!, { ...same.tiers[1]!, hitPrice: 2 }] }
     expect(readWaitingAmounts({ ...input, prices: [different] }).Hkv).toEqual({ status: 'unknown', amount: null, knownSubtotal: 75 })

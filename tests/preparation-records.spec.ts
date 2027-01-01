@@ -54,13 +54,21 @@ it('substitutes only the source list, preserves literal replacement characters a
   ]
   expect(prompt).toBe(original.split('${JSON.stringify(block_index)}').join(JSON.stringify(hint)))
   const example = original.match(/```json\n([\s\S]*?)\n```/)![1]!
-  const result = validate(...parsePreparationJson(example).records)
+  const parsed = parsePreparationJson(example)
+  expect(parsed.complete).toBe(true)
+  const result = validate(...parsed.records)
   expect(result.issues).toEqual([])
   expect(result.diagnostics).toEqual([])
   expect(result.blocks[0]).toMatchObject({
-    reduced:
-      'The user requested a regression test.\n\nThe assistant proposed testing empty input.\n\nThe test runner failed during setup. The proposed behavior remains unverified.',
-    rating: { retentionLevel: 2 },
+    reduced: [
+      "The user requested a regression test for parsePort(input: string): number. The string '0' must return 0. An empty string must throw RangeError.",
+      'Edit only tests/port.test.ts. Leave the parser and existing assertions unchanged. Run npm test -- port before replying and report any failing cases.',
+      "Ran rg -n 'parsePort' tests to find existing coverage.",
+      "tests/port.test.ts:18 checks '80'. The other matches here use parsePort to set up integration tests.",
+    ].join('\n\n'),
+    minimal:
+      "Pending parsePort tests cover two cases. '0' returns 0, empty input throws RangeError. Edit only tests/port.test.ts, preserve existing assertions, run npm test -- port before replying and report failures.",
+    rating: { retentionLevel: 1 },
   })
   expect(result.blocks[0]!.audit).toHaveLength(3)
 })
@@ -196,5 +204,50 @@ describe('summary content and references', () => {
       [{ type: 'inventory' }, ...audit, { type: 'submit' }],
     ])
       expect(PreparationAuditSchema.safeParse(invalid).success).toBe(false)
+  })
+})
+
+describe('damaged reduced entry boundaries', () => {
+  const entries = [
+    { source: '7.1', text: 'before' },
+    { source: '7.2', text: 'after' },
+    { source: '7.3', text: 'last' },
+  ]
+  const record = { kind: 'reduced', block: 7, entries }
+  const original = JSON.stringify({ records: [record, minimal, rating] })
+
+  it.each(['},},', '],', '}],', ',', '}'])('isolates adjacent objects with %s between them', separator => {
+    const parsed = parsePreparationJson(original.replace('before"},', 'before"' + separator))
+    expect(parsed.complete).toBe(false)
+    expect(parsed.records).toStrictEqual([record, minimal, rating])
+    const result = validate(...parsed.records)
+    expect(result.issues).toEqual([])
+    expect(result.blocks[0]?.reduced).toBe('before\n\nafter\n\nlast')
+  })
+
+  it.each(['\n', '\r\n', '\r'])('quarantines only the broken string at %j', newline => {
+    const parsed = parsePreparationJson(original.replace('before', 'bad' + newline + 'line \\"x\\" },{'))
+    const result = validate(...parsed.records)
+    expect(result.issues).toEqual([expect.objectContaining({ source: '7.1', path: ['entries', 0, 'text'] })])
+    expect(result.contents[0]?.entries).toEqual(entries.slice(1))
+    const retry = { ...record, entries: [entries[0]] }
+    expect(validate(...parsed.records, retry).blocks[0]?.audit[0].entries).toEqual(entries)
+  })
+
+  it('does not consume a later record, loose entry or embedded metadata as a sibling', () => {
+    const other = { ...record, block: 8, entries: [{ source: '7.1', text: 'foreign' }] }
+    const extra = { source: '7.9', text: 'never promote' }
+    const first = { ...record, entries: [{ ...entries[0], extra }, ...entries.slice(1)] }
+    const rows = [first, extra, other, minimal, rating]
+    const parsed = parsePreparationJson(JSON.stringify({ records: rows }).replace('after"},', 'after"},},'))
+    expect(parsed.records).toStrictEqual(rows)
+    expect(validate(...parsed.records).blocks[0]?.audit[0].entries).toEqual(entries)
+  })
+
+  it('never joins a source to a second text property or an adjacent object without a source', () => {
+    const parsed = parsePreparationJson(original.replace('"before"', '"before","text":"ambiguous"').replace('"source":"7.2",', ''))
+    const result = validate(...parsed.records)
+    expect(result.issues).toEqual([expect.objectContaining({ source: '7.1' })])
+    expect(result.contents[0]?.entries).toEqual([{ source: '', text: 'after' }, entries[2]])
   })
 })

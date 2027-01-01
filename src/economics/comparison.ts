@@ -13,15 +13,13 @@ import type { EconomicAmount } from './amount.js'
 
 export interface EconomicComponents {
   readonly Hkv: EconomicAmount
-  readonly Hu: EconomicAmount
   readonly J: EconomicAmount
   readonly Bnow: EconomicAmount
   readonly Hquality: EconomicAmount
 }
 export interface EconomicComparison {
   /** Policy comparison quantities, not assertions that an ignored unknown quality term became zero. */
-  readonly Hmin: EconomicAmount
-  readonly Hmax: EconomicAmount
+  readonly H: EconomicAmount
   readonly qualityIgnored: boolean
 }
 
@@ -49,61 +47,51 @@ function sumPolicyTerms(terms: readonly EconomicAmount[]): EconomicAmount {
  * No source result is mutated, adopted or persisted by constructing these policy quantities.
  */
 export function combineEconomicAmounts(input: EconomicComponents): EconomicComparison {
-  const terms = [input.Hkv, input.Hu, input.J, input.Bnow, input.Hquality]
+  const terms = [input.Hkv, input.J, input.Bnow, input.Hquality]
   for (const term of terms) validateAmount(term)
-  if (
-    [input.Hkv, input.Hu, input.Bnow, input.Hquality].some(
-      (term) => term.status === 'omitted-positive',
-    )
-  ) {
+  if ([input.Hkv, input.Bnow, input.Hquality].some((term) => term.status === 'omitted-positive')) {
     throw new Error('Only J may omit a proved nonnegative unknown contribution')
   }
   if (terms.every((term) => term.status === 'not-applicable')) {
     return Object.freeze({
-      Hmin: notApplicableAmount(),
-      Hmax: notApplicableAmount(),
+      H: notApplicableAmount(),
       qualityIgnored: false,
     })
   }
-  if ([input.Hkv, input.Hu, input.Bnow].some((term) => term.status === 'not-applicable')) {
+  if ([input.Hkv, input.Bnow].some((term) => term.status === 'not-applicable')) {
     throw new Error(
       'Waiting and cache benefits cannot mix an empty downgrade scope with nonempty economics',
     )
   }
   const qualityIgnored = input.Hquality.status === 'unknown'
-  const Hmin = sumPolicyTerms([
+  const H = sumPolicyTerms([
     input.Hkv,
     input.J,
     input.Bnow,
     ...(qualityIgnored ? [] : [input.Hquality]),
   ])
-  return Object.freeze({ Hmin, Hmax: sumPolicyTerms([Hmin, input.Hu]), qualityIgnored })
+  return Object.freeze({ H, qualityIgnored })
 }
 
-/** The same strict lower threshold applies before and after model selection.
- * Hmax is an observation only. Unknown evidence cannot admit a decision. */
-export function decisionThreshold(Hmin: EconomicAmount, K: EconomicAmount, lowerTolerance: number) {
-  validateAmount(Hmin)
+/** Precheck only. The prior economic refusal changes the cost hurdle, never the benefit. */
+export function decisionThreshold(
+  H: EconomicAmount,
+  K: EconomicAmount,
+  retry: boolean,
+  upper: number,
+) {
+  validateAmount(H)
   validateSetupCost(K)
-  if (finiteAmount(lowerTolerance, 'lower tolerance') < 0 || lowerTolerance >= 1)
-    throw new Error('Invalid lower tolerance')
-  const benefit = comparisonAmount(Hmin)
+  if (finiteAmount(upper, 'upper tolerance') < 0) throw new Error('Invalid upper tolerance')
+  const benefit = comparisonAmount(H)
   const cost = comparisonAmount(K)
   const threshold =
-    cost === null ? null : finiteAmount((1 - lowerTolerance) * cost, 'lower threshold')
+    cost === null ? null : finiteAmount(retry ? (1 + upper) * cost : cost, 'decision threshold')
   return {
     benefit,
     threshold,
     exceeded: benefit !== null && threshold !== null && benefit > threshold,
   }
-}
-
-export function exceedsDecisionThreshold(
-  Hmin: EconomicAmount,
-  K: EconomicAmount,
-  lowerTolerance: number,
-): boolean {
-  return decisionThreshold(Hmin, K, lowerTolerance).exceeded
 }
 
 export interface EconomicAuthorizationInput {
@@ -113,9 +101,8 @@ export interface EconomicAuthorizationInput {
   readonly afterTokens: number | null
   readonly force: boolean
   readonly exhausted: boolean
-  readonly Hmin: EconomicAmount
+  readonly H: EconomicAmount
   readonly K: EconomicAmount
-  readonly lowerTolerance: number
 }
 export interface EconomicAuthorization {
   /** Necessary economic/net/exhaustion checks only; choices, protection, ratings and source ranges remain writer checks. */
@@ -141,18 +128,16 @@ export function readEconomicAuthorization(
 ): EconomicAuthorization {
   integer(input.downgradeCount, 'actual downgrade count')
   integer(input.beforeTokens, 'complete task input')
-  validateAmount(input.Hmin)
+  validateAmount(input.H)
   validateSetupCost(input.K)
   if (typeof input.force !== 'boolean' || typeof input.exhausted !== 'boolean')
     throw new TypeError('Invalid authorization intent or exhaustion')
-  if (finiteAmount(input.lowerTolerance, 'lower tolerance') < 0 || input.lowerTolerance >= 1)
-    throw new Error('Invalid lower tolerance')
   if (input.downgradeCount === 0) {
-    if (input.Hmin.status !== 'not-applicable' || input.K.status !== 'not-applicable')
+    if (input.H.status !== 'not-applicable' || input.K.status !== 'not-applicable')
       throw new Error('Empty downgrades require inapplicable economics')
     return Object.freeze({ allowed: false, netTokens: null, reason: 'empty-targets' })
   }
-  if (input.Hmin.status === 'not-applicable' || input.K.status === 'not-applicable')
+  if (input.H.status === 'not-applicable' || input.K.status === 'not-applicable')
     throw new Error('Nonempty downgrades have inapplicable economic sources')
   if (input.afterTokens === null)
     throw new Error('Nonempty authorization requires its actual complete plan measurement')
@@ -165,10 +150,10 @@ export function readEconomicAuthorization(
     return Object.freeze({ allowed: false, netTokens, reason: 'hard-exhaustion' })
   if (netTokens <= 0) return Object.freeze({ allowed: false, netTokens, reason: 'nonpositive-net' })
   if (input.force) return Object.freeze({ allowed: true, netTokens, reason: 'force' })
-  const Hmin = comparisonAmount(input.Hmin)
-  if (Hmin === null || input.K.amount === null)
+  const H = comparisonAmount(input.H)
+  if (H === null || input.K.amount === null)
     return Object.freeze({ allowed: false, netTokens, reason: 'economic-unknown' })
-  const allowed = exceedsDecisionThreshold(input.Hmin, input.K, input.lowerTolerance)
+  const allowed = H > input.K.amount
   return Object.freeze({
     allowed,
     netTokens,

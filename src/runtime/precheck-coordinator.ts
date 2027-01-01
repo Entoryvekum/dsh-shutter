@@ -464,9 +464,10 @@ export class PrecheckCoordinator {
         comparison == null
           ? null
           : decisionThreshold(
-              comparison.comparison.Hmin,
+              comparison.comparison.H,
               comparison.cache.Kcache,
-              this.tolerance.lower,
+              selected.economic.retryAfterEconomicRefusal,
+              this.tolerance.upper,
             )
       // A live observation for this reader only. Never used as authorization or persisted.
       const readers = this.binding.readRuntime()

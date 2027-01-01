@@ -24,7 +24,7 @@ async function fixture(mode: 'renewal' | 'mixed' | 'authorized') {
   const target = new DatabaseSync(path, { readBigInts: true, enableForeignKeyConstraints: true })
   const accepted = mode === 'renewal' ? (() => {
     const input: CompleteDecision = { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId,
-      choices, lowerTolerance: 0.1, plan: null, economics: null }
+      choices, plan: null, economics: null }
     return { input, d: completeDecision(f.db, input).acceptance.decisionActivityId }
   })() : f.completeTask(task, choices)
   function insert(table: string, row: Record<string, SQLOutputValue>) {

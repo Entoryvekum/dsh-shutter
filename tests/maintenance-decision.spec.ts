@@ -128,7 +128,7 @@ describe('real decision Runner to permanent authorization',()=>{
         let running:Promise<unknown>|undefined
         try{
           await startReady.promise;expect(peer.readReference()?.participation).toBe('unpulled')
-          running=runner.runDecision(f.task.taskStartActivityId,f.original,{route:{provider:'startup-test',model:'fixed'},price:f.price,controls:f.controls},0.1,f.binding.signal)
+          running=runner.runDecision(f.task.taskStartActivityId,f.original,{route:{provider:'startup-test',model:'fixed'},price:f.price,controls:f.controls},f.binding.signal)
           await planDone.promise;await immediate()
           startRelease.resolve();await peerEntered.promise
           expect(peer.readReference()?.participation).toBe('observed-pull')

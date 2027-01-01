@@ -822,7 +822,6 @@ export class ReconstructionFactReader {
     this.parent(task, ['decision-task-start'], id)
     const record = {
       decisionKey: text(row.decisionKey),
-      lowerTolerance: amount(row.lowerTolerance),
       Hkv: row.Hkv === null ? null : amount(row.Hkv),
       Hquality: row.Hquality === null ? null : amount(row.Hquality),
       J: row.J === null ? null : amount(row.J),
@@ -848,6 +847,15 @@ export class ReconstructionFactReader {
         blockNumber: this.block(row.blockNumber),
         hash: text(row.hash),
         targetRepresentation: text(row.targetRepresentation),
+        ...(row.distilledPayloadId === null
+          ? {}
+          : {
+              distillation: {
+                payloadId: this.payload(row.distilledPayloadId),
+                contextTokens: integer(row.distilledContextTokens),
+                hiddenTokens: integer(row.distilledHiddenTokens),
+              },
+            }),
         retentionLevel: row.retentionLevel === null ? null : integer(row.retentionLevel),
       }))
     const cacheEvidence = db

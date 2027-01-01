@@ -44,7 +44,7 @@ export const TagSelectorSchema = z
   )
 export type TagSelector = z.infer<typeof TagSelectorSchema>
 export const FetchBlockSchema = TagSelectorSchema.safeExtend({
-  detail: z.enum(['raw', 'reduced', 'minimal']),
+  detail: z.enum(['raw', 'reduced', 'minimal', 'distilled']),
 })
 export const SearchBlockSchema = z.strictObject({
   query: z.string().trim().min(1),
@@ -159,9 +159,13 @@ export class SessionArchiveReader implements SessionRuntimeReaders {
                 `Block ${block.blockNumber} has no prepared ${args.detail} representation`,
               )
             const payloadId =
-              args.detail === 'reduced'
-                ? block.summary.reducedPayloadId
-                : block.summary.minimalPayloadId
+              args.detail === 'distilled'
+                ? block.distilledPayloadId
+                : args.detail === 'reduced'
+                  ? block.summary.reducedPayloadId
+                  : block.summary.minimalPayloadId
+            if (payloadId === undefined)
+              throw new Error(`Block ${block.blockNumber} has no adopted distilled representation`)
             const values = await readPayloads({ payloadIds: [payloadId] })
             const value = values[0]
             if (value?.payloadId !== payloadId || typeof value.value !== 'string')

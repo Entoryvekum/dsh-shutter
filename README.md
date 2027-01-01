@@ -12,7 +12,7 @@ Shutter 可以让旧日志逐步退出模型的输入，同时保留最近的讨
 
 ## 安装与宿主
 
-Shutter `0.1.1` 适配官方 **DSH `0.4.0-rc.1`** 和 Cordis `4.3.0`。以下步骤使用 Web 界面，无需修改 DSH。
+Shutter `0.2.0` 适配官方 **DSH `0.4.0-rc.1`** 和 Cordis `4.3.0`。以下步骤使用 Web 界面，无需修改 DSH。
 
 **模型要求**　DSH 适配器声明的上下文窗口至少为 1,000,000 token。请核对所用模型的实际容量，尤其是使用中转或适配器默认配置时。这个门槛不保证每次请求都有足够的输出空间。
 
@@ -106,12 +106,11 @@ node node_modules/@deepseek-ai/dsh/lib/bin.js --profile web
           your-model-id:
             extended: low
     rolloverTolerance:
-      lower: 0.1
       upper: 0.1
 ```
 
 - `reasoningEffortMapping` 只影响本地计量。上例中，`extended` 在指定服务商下按 `low` 计量，在其他服务商下按 `max` 计量。实际发送的档位仍为 `extended`。未映射的自定义档位按 `high` 计量。可用目标见[推理档位说明](docs/current/modules/measurement.md#21-推理档位的本地计量)。
-- `rolloverTolerance.lower` 控制自动压缩的容差，取值范围为 `[0, 1)`，默认 `0.1`。`upper` 默认为 `0.1`，须为有限非负数，暂不参与调度。
+- `rolloverTolerance.upper` 控制经济否决后再次请求决策的上容差，默认为 `0.1`，须为有限非负数。首次自动决策要求收益严格超过成本。若实际方案能缩短上下文但未通过经济复核，后续预检要求收益超过成本的 110%（默认值），直到整批压缩完成。设为 `0` 可关闭这项加成。最终授权和摘要分批不使用容差。
 - `ui: false` 关闭 Shutter 界面，后台维护和计量仍然运行。
 - 默认使用随包构建的原生程序。自定义部署可同时指定 `meter.executablePath` 和 `meter.tokenizerPath`，也可单独指定 `search.executablePath`。
 
@@ -155,11 +154,12 @@ DSH 保存对话原文。Shutter 在 `$DSH_HOME/shutter/` 下为每个受管会�
 | `raw` | 原文 |
 | `reduced` | 较详细的摘要，保留工作过程和关键依据 |
 | `minimal` | 简短的历史记忆 |
+| `distilled` | 从历史记忆中提炼的长期约束、经验和关键结论 |
 | `hidden` | 该块退出常驻上下文，仍可检索 |
 
-每块首次压缩只能从 `raw` 变为 `reduced`。等保留期结束后，若只需记住结论和约束，可以再转为 `minimal`。若内容已几乎没有价值，或其余上下文已覆盖有用信息，`reduced` 和 `minimal` 都可以直接转为 `hidden`。手动压缩也遵守这些规则。
+每块首次压缩只能从 `raw` 变为 `reduced`。等保留期结束后，若只需记住结论和约束，可以再转为 `minimal`。当经历本身已不再重要时，可以把 `minimal` 提炼为 `distilled`，保留知识及适用条件。每块最多实际提炼一次，之后只可原样续期或隐藏。若内容已几乎没有价值，或其余上下文已覆盖有用信息，`reduced`、`minimal` 和 `distilled` 都可以直接转为 `hidden`。手动压缩也遵守这些规则。
 
-模型可用 `search_block` 搜索已经压缩过的块，用 `fetch_block` 按块读取已封存的原文或已有摘要。查回原文不会重新执行历史工具，也不会永久恢复该块的显示级别。
+模型可用 `search_block` 搜索已经压缩过的块，用 `fetch_block` 按块读取已封存的原文、已有摘要或实际采用过的 `distilled`。即使块已隐藏，仍能在详细状态中展开它的提炼正文。查回原文不会重新执行历史工具，也不会永久恢复该块的显示级别。
 
 **为什么手动压缩后长度没变？** 手动请求可以提前准备摘要、跳过经济门槛，但仍遵守保护和保留期限。如果没有合格的块、模型选择全部保留，或整批替换无法缩短上下文，就不会压缩。
 

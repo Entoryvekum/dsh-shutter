@@ -106,7 +106,7 @@ async function fixture(settings: { representation?: 'raw' | 'reduced' | 'minimal
   const captured: CapturedBlock = { block: { blockNumber: blockNumber(number), hash, startTagSeq: rawSeq(start.seq), endTagSeq: rawSeq(end.seq),
     sealActivityId: activityId((end.seq + 1) * 10 + 2), foregroundHistoryMeasurementActivityId: sealHistoryActivityId,
     representation, summary: prepared.summary, rating, expiryActivityId: null, protection: { latestUserInputActivityId: null, openToolCallIds: [] },
-    candidateMeasurementActivityId: null, unpreparedMeasurementActivityId: null, volumeMeasurementActivityId: null, sample: null },
+    candidateMeasurementActivityId: null, volumeMeasurementActivityId: null, sample: null },
   sources: { blockNumber: blockNumber(number), raw, receipt: receipt === undefined ? null : ref(receipt) } }
   const source: SessionSourceAssemblyInput = { capture: { basisActivityId: activityBasis(1_000), rawEnd: rawCut(session.seq),
     dependsOnActivityId: ref(rawPrefix.at(-1)!).activityId, firstManagedRawBoundary: rawCut(firstManaged), blocks: [captured], historyAnchor,

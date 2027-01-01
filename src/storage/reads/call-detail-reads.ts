@@ -1,3 +1,5 @@
+import { validRecordedChoice } from '../../maintenance/block.js'
+import { readDistillation } from '../maintenance/distillation.js'
 import { correctedTokens, localBillQuantities } from '../../economics/token-correction.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { EconomicAmount } from '../../economics/amount.js'
@@ -162,7 +164,6 @@ export interface DecisionUncachedTargetDetail {
 export interface AcceptedDecisionDetails {
   readonly activityId: ActivityId
   readonly decisionKey: string
-  readonly lowerTolerance: number
   readonly force: boolean
   readonly modelRule: string
   readonly choices: readonly DecisionChoice[]
@@ -1092,7 +1093,6 @@ function acceptedDecision(
   const owner = json(row.decisionKey)
   const rule = text(row.modelRule)
   const rules = json(row.modelRule)
-  const tolerance = amount(row.lowerTolerance)
   if (
     !Array.isArray(owner) ||
     owner.length !== 2 ||
@@ -1101,11 +1101,9 @@ function acceptedDecision(
     owner[1] !== task.startActivityId ||
     !Array.isArray(rules) ||
     rules.length !== 3 ||
-    rules.some((value) => typeof value !== 'string' || value.length === 0) ||
-    tolerance < 0 ||
-    tolerance >= 1
+    rules.some((value) => typeof value !== 'string' || value.length === 0)
   )
-    throw new Error('Selected decision lost its original owner/model/tolerance')
+    throw new Error('Selected decision lost its original owner/model')
   const fixed = promised(() =>
     readDecisionContextSource(database, task.contextMeasurementActivityId),
   )
@@ -1154,7 +1152,6 @@ function acceptedDecision(
   return {
     activityId: d,
     decisionKey: key,
-    lowerTolerance: tolerance,
     force: row.force === 1n,
     modelRule: rule,
     choices,
@@ -1205,7 +1202,7 @@ function readAcceptedChoices(
   const D = new Set<BlockNumber>()
   const choices = database
     .prepare(
-      `SELECT target.blockNumber AS targetNumber,block.hash,choice.targetRepresentation,choice.retentionLevel,` +
+      `SELECT target.blockNumber AS targetNumber,block.hash,choice.targetRepresentation,choice.retentionLevel,choice.distilledPayloadId,choice.distilledContextTokens,choice.distilledHiddenTokens,` +
         `sample.*,context.basisActivityId
     FROM decision_task_targets AS target LEFT JOIN blocks AS block ON block.number=target.blockNumber
     LEFT JOIN decision_choices AS choice ON choice.decisionActivityId=?` +
@@ -1221,10 +1218,12 @@ function readAcceptedChoices(
       const sample = readBlockSample(database, target)
       const representation = text(target.targetRepresentation)
       const level = nullableCount(target.retentionLevel)
-      const order = ['raw', 'reduced', 'minimal', 'hidden']
       if (
-        !order.includes(representation) ||
-        order.indexOf(representation) < order.indexOf(sample.sourceRepresentation) ||
+        !validRecordedChoice(
+          sample.sourceRepresentation,
+          representation,
+          target.distilledPayloadId !== null,
+        ) ||
         (representation === 'hidden' ? level !== null : level === null || level < 1 || level > 4)
       )
         throw new Error('Selected choice changed its original sample/representation/rating')
@@ -1246,6 +1245,9 @@ function readAcceptedChoices(
         blockNumber: number,
         hash: digest(target.hash),
         targetRepresentation: representation,
+        ...(target.distilledPayloadId === null
+          ? {}
+          : { distillation: readDistillation(database, target) }),
         retentionLevel: level,
       } as DecisionChoice
     })

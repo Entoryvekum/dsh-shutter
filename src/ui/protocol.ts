@@ -70,13 +70,14 @@ export const UIStatisticsSchema = z
     processed: count,
     reduced: count,
     minimal: count,
+    distilled: count,
     hidden: count,
     compressions: count,
   })
   .refine(
     (value) =>
       value.processed <= value.total &&
-      value.reduced + value.minimal + value.hidden <= value.processed,
+      value.reduced + value.minimal + value.distilled + value.hidden <= value.processed,
     { message: 'Block statistics do not describe a possible sealed inventory' },
   )
 export type UIStatistics = z.infer<typeof UIStatisticsSchema>

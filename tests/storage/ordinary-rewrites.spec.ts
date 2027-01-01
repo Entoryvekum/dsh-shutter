@@ -41,8 +41,8 @@ describe('ordinary SDK rewrites are raw facts, distinct from Shutter receipts',(
         expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()!.n).toBe(activities)
       }
       expect(readSourceRefs(f.db,{blockNumbers:[blockNumber(1),blockNumber(2)],rawEnd:rawCut(f.session.seq)}).blocks).toEqual(refs)
-      expect(f.db.prepare('SELECT volumeMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=1').get())
-        .toEqual({volumeMeasurementActivityId:BigInt(check.samples[0]!.activityId),unpreparedMeasurementActivityId:BigInt(check.samples[0]!.activityId)})
+      expect(f.db.prepare('SELECT volumeMeasurementActivityId FROM blocks WHERE number=1').get())
+        .toEqual({volumeMeasurementActivityId:BigInt(check.samples[0]!.activityId)})
       expect(()=>f.ordinary({...events[0]!,time:events[0]!.time+1})).toThrow('Conflicting accepted raw')
       expect(derived(f)).toEqual(before)
     } finally {f.db.close()}

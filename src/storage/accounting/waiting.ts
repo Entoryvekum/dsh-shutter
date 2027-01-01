@@ -7,21 +7,19 @@ interface Group {
   readonly price: number
   readonly tier: number
   p: bigint
-  v: bigint
 }
 interface Member {
   readonly id: number
   readonly basis: number
   readonly q: bigint
-  readonly u: bigint
 }
 
 /** Pure source/sample read. The original next-tier difference is derived at the sample's
  * fixed content basis; current representation and a later rating cannot replace that source. */
-function member(database: DatabaseSync, id: number, unprepared: boolean): Member {
+function member(database: DatabaseSync, id: number): Member {
   const row = database
     .prepare(
-      `SELECT sample.*,context.basisActivityId FROM block_measurements AS sample
+      `SELECT sample.*,context.basisActivityId,context.inputTokens FROM block_measurements AS sample
     LEFT JOIN local_measurements AS context ON context.activityId=sample.contextMeasurementActivityId` +
         ' WHERE sample.activityId=?',
     )
@@ -30,15 +28,6 @@ function member(database: DatabaseSync, id: number, unprepared: boolean): Member
   const basis = integer(row.basisActivityId)
   const raw = BigInt(integer(row.rawContextTokens))
   const hidden = BigInt(integer(row.hiddenContextTokens))
-  if (unprepared) {
-    if (
-      row.reducedContextTokens !== null ||
-      row.minimalContextTokens !== null ||
-      row.ratingActivityId !== null
-    )
-      throw new Error('Unprepared member has a prepared sample')
-    return { id, basis, q: 0n, u: raw > hidden ? raw - hidden : 0n }
-  }
   if (
     row.reducedContextTokens === null ||
     row.minimalContextTokens === null ||
@@ -62,10 +51,12 @@ function member(database: DatabaseSync, id: number, unprepared: boolean): Member
         ? reduced - minimal
         : source.targetRepresentation === 'minimal'
           ? minimal - hidden
-          : null
+          : source.targetRepresentation === 'distilled'
+            ? BigInt(integer(row.inputTokens)) - hidden
+            : null
   if (q === null)
     throw new Error('Continuous candidate has an invalid historical source representation')
-  return { id, basis, q, u: 0n }
+  return { id, basis, q }
 }
 
 /** Pure exact group ordinal predecessor. A fork hole is a legal endpoint; no COUNT or future
@@ -86,16 +77,14 @@ function ordinal(
 }
 
 /** Source-local integer updates. This object exists only in its enclosing actual source
- * transaction; the source fact, interval/current references, all group tails and Q/U commit
+ * transaction; the source fact, interval/current references, all group tails and Q commit
  * together. It is neither a completion identity nor a cross-operation cache. */
 export class WaitingChanges {
   private readonly groups = new Map<string, Group>()
   private statisticsLoaded = false
   private allGroupsLoaded = false
   private initialQ = 0n
-  private initialU = 0n
   private q = 0n
-  private u = 0n
   private membershipChanged = false
   // Transaction-local arithmetic assertion only. The real settlement PK remains completion proof.
   private settlementApplied = false
@@ -108,13 +97,11 @@ export class WaitingChanges {
   private statistics(): void {
     if (this.statisticsLoaded) return
     const statistics = this.database
-      .prepare('SELECT compressibleTokens,unpreparedWaitingTokens FROM session_statistics LIMIT 1')
+      .prepare('SELECT compressibleTokens FROM session_statistics LIMIT 1')
       .get()
     if (statistics === undefined) throw new Error('Missing current waiting aggregates')
     this.q = BigInt(signedInteger(statistics.compressibleTokens))
-    this.u = BigInt(integer(statistics.unpreparedWaitingTokens))
     this.initialQ = this.q
-    this.initialU = this.u
     this.statisticsLoaded = true
   }
   private group(route: number, price: number, tier: number): Group {
@@ -134,8 +121,7 @@ export class WaitingChanges {
       tail === undefined ||
       integer(tail.activityId) >= this.source ||
       integer(tail.routeId) !== route ||
-      BigInt(signedInteger(tail.compressibleTokens)) !== this.initialQ ||
-      BigInt(integer(tail.unpreparedWaitingTokens)) !== this.initialU
+      BigInt(signedInteger(tail.compressibleTokens)) !== this.initialQ
     )
       throw new Error('Adopted price group has no valid current waiting source tail')
     const result = {
@@ -143,7 +129,6 @@ export class WaitingChanges {
       price,
       tier,
       p: BigInt(signedInteger(tail.compressibleTokenCalls)),
-      v: BigInt(integer(tail.unpreparedTokenCalls)),
     }
     this.groups.set(key, result)
     return result
@@ -170,17 +155,12 @@ export class WaitingChanges {
     if (this.settlementApplied)
       throw new Error('Source protection exits must precede its actual settlement contribution')
     const row = this.database
-      .prepare(
-        'SELECT candidateMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=?',
-      )
+      .prepare('SELECT candidateMeasurementActivityId FROM blocks WHERE number=?')
       .get(block)
     if (row === undefined) throw new Error('Waiting exit names an absent block')
     const candidate = row.candidateMeasurementActivityId
-    const unprepared = row.unpreparedMeasurementActivityId
-    if (candidate !== null && unprepared !== null)
-      throw new Error('Block has competing current continuous members')
-    if (candidate === null && unprepared === null) return
-    const original = member(this.database, integer(candidate ?? unprepared), unprepared !== null)
+    if (candidate === null) return
+    const original = member(this.database, integer(candidate))
     const interval = this.database
       .prepare('SELECT exitActivityId FROM economic_intervals WHERE measurementActivityId=?')
       .get(original.id)
@@ -193,36 +173,25 @@ export class WaitingChanges {
         ordinal(this.database, group, original.basis, '<=')
       if (count < 0n) throw new Error('Waiting evidence ordinal precedes its theoretical entry')
       group.p -= original.q * count
-      group.v -= original.u * count
     }
     this.q -= original.q
-    this.u -= original.u
     this.membershipChanged = true
     this.database
       .prepare('UPDATE economic_intervals SET exitActivityId=? WHERE measurementActivityId=?')
       .run(this.source, original.id)
     this.database
-      .prepare(
-        'UPDATE blocks SET candidateMeasurementActivityId=NULL,unpreparedMeasurementActivityId=NULL WHERE number=?',
-      )
+      .prepare('UPDATE blocks SET candidateMeasurementActivityId=NULL WHERE number=?')
       .run(block)
   }
   /** A newly accepted sample is installed in the same transaction, never an old detached
    * reading. Its activity and unique interval are the installation facts. */
-  install(block: number, id: ActivityId, unprepared: boolean): void {
+  install(block: number, id: ActivityId): void {
     const row = this.database
-      .prepare(
-        'SELECT candidateMeasurementActivityId,unpreparedMeasurementActivityId FROM blocks WHERE number=?',
-      )
+      .prepare('SELECT candidateMeasurementActivityId FROM blocks WHERE number=?')
       .get(block)
-    if (
-      row === undefined ||
-      row.candidateMeasurementActivityId !== null ||
-      row.unpreparedMeasurementActivityId !== null ||
-      id !== this.source
-    )
+    if (row === undefined || row.candidateMeasurementActivityId !== null || id !== this.source)
       throw new Error('New interval does not own its source/current membership')
-    const original = member(this.database, id, unprepared)
+    const original = member(this.database, id)
     const groups = this.initialize()
     for (const group of groups) {
       const count =
@@ -230,23 +199,19 @@ export class WaitingChanges {
         ordinal(this.database, group, original.basis, '<=')
       if (count < 0n) throw new Error('Waiting evidence ordinal precedes its theoretical entry')
       group.p += original.q * count
-      group.v += original.u * count
     }
     this.q += original.q
-    this.u += original.u
     this.membershipChanged = true
     this.database
       .prepare('INSERT INTO economic_intervals(measurementActivityId) VALUES (?)')
       .run(id)
     this.database
-      .prepare(
-        `UPDATE blocks SET ${unprepared ? 'unprepared' : 'candidate'}MeasurementActivityId=? WHERE number=?`,
-      )
+      .prepare(`UPDATE blocks SET candidateMeasurementActivityId=? WHERE number=?`)
       .run(id, block)
   }
   /** Only the new real settlement owner invokes this once. Protection exits have already
    * removed old (s,e) contributions. Without membership changes this reads only the actual
-   * group, never enumerates G, and adds this event's remaining Q/U exactly once. */
+   * group, never enumerates G, and adds this event's remaining Q exactly once. */
   settle(): void {
     if (this.settlementApplied)
       throw new Error('One actual source settlement cannot contribute twice')
@@ -268,30 +233,25 @@ export class WaitingChanges {
       integer(row.tierOrdinal),
     )
     group.p += this.q
-    group.v += this.u
   }
   /** At most one tail per affected group for this real source; commit publication belongs to
-   * the outer command. Unknown waiting stays nonnegative while known Q/P retain their sign. */
+   * the outer command. Q/P retain their sign. */
   save(): void {
     if (!this.membershipChanged && this.groups.size === 0) return
-    if (this.u < 0n) throw new Error('Current unprepared waiting became negative')
     if (this.membershipChanged)
       this.database
-        .prepare('UPDATE session_statistics SET compressibleTokens=?,unpreparedWaitingTokens=?')
-        .run(safeInteger(this.q), safeInteger(this.u))
+        .prepare('UPDATE session_statistics SET compressibleTokens=?')
+        .run(safeInteger(this.q))
     for (const group of this.groups.values()) {
-      if (group.v < 0n) throw new Error('Unprepared historical waiting became negative')
       this.database
-        .prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,?,?,?,?)')
+        .prepare('INSERT INTO foreground_waiting_history VALUES (?,?,?,?,?,?)')
         .run(
           this.source,
           group.route,
           group.price,
           group.tier,
           safeInteger(this.q),
-          safeInteger(this.u),
           safeInteger(group.p),
-          safeInteger(group.v),
         )
     }
   }

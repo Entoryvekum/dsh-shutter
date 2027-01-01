@@ -24,7 +24,7 @@ export type HistorySource =
 
 export type BlockReading = Omit<
   BlockSample,
-  'activityId' | 'contextMeasurementActivityId' | 'basisActivityId'
+  'activityId' | 'contextMeasurementActivityId' | 'basisActivityId' | 'distilledContextTokens'
 >
 
 export interface ContextSourceInput {
@@ -125,11 +125,13 @@ export type PrecheckTargets = PrecheckTargetView &
     | { readonly purpose: 'samples'; readonly blocks: readonly CapturedBlock[] }
     | {
         readonly purpose: 'economic'
+        readonly retryAfterEconomicRefusal: boolean
         readonly missing: readonly CapturedBlock[]
         readonly candidates: readonly {
           readonly block: CapturedBlock
           readonly interval: EconomicInterval
-          readonly targetRepresentation: 'reduced' | 'minimal' | 'hidden'
+          readonly distilledText?: string
+          readonly targetRepresentation: 'reduced' | 'minimal' | 'distilled' | 'hidden'
         }[]
       }
     | ({ readonly purpose: 'summary' } & SummarySelection)

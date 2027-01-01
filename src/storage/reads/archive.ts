@@ -1,3 +1,4 @@
+import { adoptedDistillation } from '../maintenance/distillation.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { canonicalJson } from '../core/canonical-json.js'
 import { prepareBlockSelector, readLatestBlockReceipt } from './reads.js'
@@ -18,7 +19,7 @@ type Row = Record<string, SQLOutputValue>
 const fields =
   'number,hash,startTagSeq,endTagSeq,sealActivityId,foregroundHistoryMeasurementActivityId,summaryActivityId,' +
   'representation'
-const archived = "representation IN ('reduced','minimal','hidden')"
+const archived = "representation IN ('reduced','minimal','distilled','hidden')"
 function exact(value: unknown, keys: readonly string[]): void {
   if (
     value === null ||
@@ -37,7 +38,12 @@ export function prepareArchiveSelection(original: ReadArchiveSelection): ReadArc
   const selected = input.selection
   if (selected?.kind === 'fetch') {
     exact(selected, ['kind', 'number', 'hash', 'detail'])
-    if (selected.detail !== 'raw' && selected.detail !== 'reduced' && selected.detail !== 'minimal')
+    if (
+      selected.detail !== 'raw' &&
+      selected.detail !== 'reduced' &&
+      selected.detail !== 'minimal' &&
+      selected.detail !== 'distilled'
+    )
       throw new TypeError('Invalid archive detail')
     if (!Object.hasOwn(selected, 'number') && !Object.hasOwn(selected, 'hash'))
       throw new TypeError('Archive fetch requires a block identity')
@@ -174,7 +180,13 @@ function selectedBlock(
   )
     throw new Error('Archive lost its actual sealed boundary')
   const kind = row.representation
-  if (kind !== 'raw' && kind !== 'reduced' && kind !== 'minimal' && kind !== 'hidden')
+  if (
+    kind !== 'raw' &&
+    kind !== 'reduced' &&
+    kind !== 'minimal' &&
+    kind !== 'distilled' &&
+    kind !== 'hidden'
+  )
     throw new Error('Invalid archive representation')
   const receipt = readLatestBlockReceipt(database, number, Number.MAX_SAFE_INTEGER)
   if (
@@ -182,6 +194,10 @@ function selectedBlock(
     (receipt !== null && receipt.source.seq >= cut)
   )
     throw new Error('Archive representation disagrees with its fixed actual receipt')
+  const distillation =
+    kind === 'distilled' || kind === 'hidden' ? adoptedDistillation(database, number) : undefined
+  if (kind === 'distilled' && !distillation)
+    throw new Error('Archive lost its adopted distilled content')
   const prepared = summary(database, row)
   if (kind !== 'raw' && prepared === null)
     throw new Error('Archived representation lost its complete summary')
@@ -212,6 +228,7 @@ function selectedBlock(
     endRaw: end,
     representation: kind as BlockRepresentation,
     summary: prepared,
+    ...(distillation ? { distilledPayloadId: distillation.payloadId } : {}),
     sources,
   }
 }

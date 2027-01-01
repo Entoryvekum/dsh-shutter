@@ -1,3 +1,4 @@
+import { insertDecisionChoice } from '../maintenance/distillation.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { canonicalJson } from '../core/canonical-json.js'
 import { prepareEvent } from '../core/source-events.js'
@@ -535,7 +536,7 @@ function installBlockMeasurement(
   projectFirstPreparationVolume(db, id)
   if (fact.interval !== null) {
     const waiting = new WaitingChanges(db, id)
-    waiting.install(sample.blockNumber, id, sample.ratingActivityId === null)
+    waiting.install(sample.blockNumber, id)
     waiting.save()
   }
 }
@@ -574,12 +575,11 @@ function installDecision(context: TargetInstallation, fact: Fact<'decision'>): v
     throw new Error('Construction lost an uncompleted decision task')
   const r = fact.record
   db.prepare(
-    'INSERT INTO decisions(activityId,decisionKey,lowerTolerance,Hkv,Hquality,J,Bnow,Kcache,HStatus,qualityStatus,' +
-      'JStatus,BStatus,KStatus,modelRule,netMeasurementActivityId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO decisions(activityId,decisionKey,Hkv,Hquality,J,Bnow,Kcache,HStatus,qualityStatus,' +
+      'JStatus,BStatus,KStatus,modelRule,netMeasurementActivityId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
   ).run(
     id,
     r.decisionKey,
-    r.lowerTolerance,
     r.Hkv,
     r.Hquality,
     r.J,
@@ -593,13 +593,7 @@ function installDecision(context: TargetInstallation, fact: Fact<'decision'>): v
     r.modelRule,
     r.netMeasurementActivityId,
   )
-  for (const choice of fact.choices)
-    db.prepare('INSERT INTO decision_choices VALUES (?,?,?,?)').run(
-      id,
-      choice.blockNumber,
-      choice.targetRepresentation,
-      choice.retentionLevel,
-    )
+  for (const choice of fact.choices) insertDecisionChoice(db, id, choice)
   ratings(db, id, fact.ratings)
   for (const number of fact.authorizedBlockNumbers)
     db.prepare('INSERT INTO authorized_applications VALUES (?,?)').run(id, number)

@@ -41,7 +41,7 @@ function install(target:DatabaseSync,facts:readonly ReconstructionFact[]) {
       projectFirstPreparationVolume(target,s.activityId)
       if(fact.interval!==null) {
         // Installation is the retained real fact, not a target-current eligibility guess.
-        const changes=new WaitingChanges(target,s.activityId);changes.install(s.blockNumber,s.activityId,s.ratingActivityId===null);changes.save()
+        const changes=new WaitingChanges(target,s.activityId);changes.install(s.blockNumber,s.activityId);changes.save()
       }
     } else if(fact.kind==='block-expiry') {
       target.prepare('INSERT INTO block_expiries VALUES (?,?,?,?)').run(fact.activityId,fact.blockNumber,fact.ratingActivityId,fact.foregroundHistoryMeasurementActivityId)
@@ -64,7 +64,7 @@ describe('same-source sample and expiry projections',()=>{
       transaction(f.target,true,()=>install(f.target,facts))
       expect(derived(f.target)).toEqual(derived(f.source.db))
       expect(f.target.prepare('SELECT * FROM preparation_volume').get()).toEqual({pendingTokens:BigInt(sample.delta),pendingMeasurements:0n})
-      expect(f.target.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(BigInt(Math.max(0,sample.delta)))
+      expect(f.target.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
       const first=accepted.samples[0]!.activityId,old=tail(f.source.db)
       const next=acceptPrecheck(f.source.db,{...input,context:{...input.context,controlOverrides:controlOverrides({reasoningEffort:ReasoningEffortId('high')})},blocks:[{...reading,rawContextTokens:200}]}).acceptance
       const laterFacts=factsAfter(f.source.db,old)

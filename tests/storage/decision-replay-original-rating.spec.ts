@@ -10,7 +10,7 @@ describe('completed decisions preserve their original historical rating provenan
     try {
       const task = f.task(), input: CompleteDecision = { taskStartActivityId: task.started.taskStartActivityId,
         callEndActivityId: task.end.endActivityId, choices: task.choices.map(choice => ({ ...choice, targetRepresentation: 'raw', retentionLevel: 2 })),
-        lowerTolerance: 0.1, plan: null, economics: null }
+        plan: null, economics: null }
       const original = f.db.prepare(`SELECT sample.ratingActivityId FROM decision_task_targets AS target
         JOIN block_measurements AS sample ON sample.activityId=target.measurementActivityId
         WHERE target.taskStartActivityId=? AND target.blockNumber=1`).get(input.taskStartActivityId)!
@@ -47,7 +47,7 @@ describe('completed decisions preserve their original historical rating provenan
       // fixture does not claim actual Native geometry or a model/worker/receipt chain.
       const hash = Buffer.alloc(32, 1).toString('base64url')
       const input: CompleteDecision = { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId,
-        choices: task.choices, lowerTolerance: 0.1,
+        choices: task.choices,
         plan: { inputTokens: source.task.context.inputTokens, planTokens: 50, rewritePosition: 10, inputHash: hash, planHash: hash,
           coverage: task.choices.map((choice, index) => ({ id: String(choice.blockNumber), ranges: [{ start: 20 + index * 50, end: 40 + index * 50 }], start: 20 + index * 50, end: 40 + index * 50 })) },
         economics: { basisActivityId: source.basisActivityId, liveReferences: [], routes: source.cache.routes.map(route => ({ routeId: route.routeId,

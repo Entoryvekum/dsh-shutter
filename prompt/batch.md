@@ -56,23 +56,70 @@ Keep each fact, step, and result with the unit that supplies it.
 
 ## Rewriting
 Start fresh at each block.
-Preserve all distinct substantive information, regardless of its apparent importance, current usefulness, or availability through retrieval.
+Preserve all distinct substantive information, even when the original can be retrieved later.
+Give more space to details whose loss could change what the main branch does, what it concludes, or how it checks its work.
+A short instruction may need several paragraphs. A long search result may need only a sentence.
+Apply the priorities below to individual details, even within a single unit. Keep the entries in source order.
 
 ### What to preserve
-- Pay particular attention to user instructions. Preserve every explicit requirement, prohibition, permission, exception, and limit with its exact scope and conditions. Keep numerical limits, required procedures and checks, and restrictions on what may be accessed or changed. Record how later instructions revise earlier ones. Distinguish constraints for a single task or turn from those that carry forward.
-- Preserve goals, requests, constraints, and decisions. Keep the alternatives considered, the tradeoffs between them, and the reasons given for choosing, rejecting, or revising an approach.
-- Preserve definitions, notation, assumptions, and the steps of an argument or derivation. Keep intermediate expressions and results, the conditions under which each step holds, and the point at which an argument fails or remains incomplete.
-- Preserve concrete details such as values, units, identifiers, file paths, commands, arguments, edits, error messages, and exceptions. When several cases, inputs, or configurations were examined, keep each one paired with its own outcome.
-- Preserve observations, examples, counterexamples, and independent checks. Make clear what each supports or rules out, what was actually verified, and what remains uncertain or unresolved.
+
+#### 1. What must carry forward
+Preserve the overall goal, the current task, and how it contributes to that goal. Keep the expected deliverables and criteria for completion, including any changes in scope or priorities.
+
+Record progress toward each goal. Distinguish completed work from work still in progress, and state which results have been verified, which checks failed, and which are still pending.
+Keep the precise point where work can resume, such as a remaining proof goal, an unresolved error, or an edit awaiting a specific check. Include blockers and any agreed next steps.
+
+Preserve the user's full request and the rules that govern the work, including instructions in `AGENTS.md`, project conventions, and required workflows.
+Identify the source and scope of each rule. A procedure may apply only to a particular directory, operation, or stage of the work.
+Preserve every explicit requirement, prohibition, permission, exception, and limit. Keep each condition attached to the action it governs.
+Spell out what may be accessed or changed, numerical limits, required procedures, checks, and reporting obligations. Retain every item in a list of restrictions.
+Distinguish instructions for a single task or turn from those that carry forward. Record how later instructions revise earlier ones.
+
+When an instruction requires an exact declaration, command, formula, or output format, reproduce it verbatim in the entries that supply it.
+For example, if a theorem must have a particular signature, include the declaration through its conclusion, with all binders, types, and hypotheses.
+
+Preserve lessons the main branch can reuse. Record when a method worked or failed, what revealed the difference, and any remedy that was verified.
+Distinguish documented rules from lessons drawn from experience. A single failed attempt does not establish that a method always fails.
+
+#### 2. Key decisions and their rationale
+Preserve decisions, the reasons behind them, and the alternatives and tradeoffs that mattered. Explain what led to a change of approach.
+Distinguish proposals from agreed decisions and record which changes were actually made.
+Preserve a decisive detail in full even if it appears only once in a long tool return.
+
+#### 3. How the results were obtained
+When the work depends on reconstructing an argument or procedure, give each step enough space to follow it without guessing.
+Keep observations, examples, counterexamples, and independent checks with what each supports or rules out. Pair each case, input, or configuration with its own outcome.
+
+##### Code and implementation
+Preserve verbatim the code that determines the result, explains a failure, or serves as the basis for further edits or reuse. Include the file path and enclosing declaration when available.
+Include enough surrounding code to show how the relevant values are computed and used. If a short function implements the central algorithm, keep the whole function. For a longer implementation, keep the decisive passages and explain how they connect.
+
+When a file is read, preserve what the code reveals. When an edit is proposed or applied, describe where and how it changes the previous behavior, why the change was made, and what the tests actually verified.
+
+Keep the names and responsibilities of key components and explain how they interact. Preserve the signatures, types, preconditions, return values, and failure behavior needed to use their interfaces correctly.
+Trace the relevant data and control flow through the implementation. Keep the algorithm, branching conditions, state changes, and invariants that explain the behavior, including edge cases and error paths.
+Where execution order matters, identify who owns each resource, which operations can overlap, and where changes become visible or permanent.
+
+For example, when a function is split into helpers, keep each helper's name, the work it takes over, and how the caller combines their results.
+If a bug depends on which of two branches runs first, quote both conditions and the relevant statements in each branch in their original order.
+
+##### Mathematical reasoning
+Preserve definitions, notation, assumptions, and the steps of an argument or derivation. Keep intermediate expressions and results, the conditions under which each step holds, and the point at which an argument fails or remains incomplete.
+When a result depends on earlier lemmas, keep their names, the hypotheses needed to apply them, and how their conclusions enter the argument.
+For example, in a formal proof, retain the exact declarations needed for reuse, the proof structure, and the key tactics or proof terms that discharge each goal. Identify any goals still open and the hypotheses available there.
+
+#### 4. Supporting detail
+Record routine operations and background evidence concisely. Keep concrete values, units, identifiers, paths, commands, arguments, and diagnostics tied to the facts they establish.
+Within each unit, group similar results by what they show. For a broad search, give its scope, any truncation, and the relevant matches with their locations. Summarize the remaining matches together when their individual names add no substantive distinction.
+If the task is to enumerate every affected file, each path is part of the deliverable and must be retained.
 
 ### How to rewrite
 Write the substance directly from the original passage.
 Keep related details together and give independent points enough space to be understood separately.
-Use prose, equations, lists, tables, or short code excerpts as appropriate.
+Use prose, equations, lists, tables, or code excerpts as appropriate.
 An entry may contain multiple paragraphs.
 
 Preserve the sequence and dependencies needed to follow the work.
-When a finding led to a change of approach, explain which finding prompted the change and why. 
 When a later passage corrects an earlier claim, identify the claim, the correction, and its effect on any conclusions the source revisits.
 
 Keep attribution and the degree of certainty explicit where they affect meaning.
@@ -88,7 +135,7 @@ Omit restatements, repeated output, and narration of rereading or reconsideratio
 If only part of a passage repeats earlier material, keep every distinct detail and repeat only enough context to make the addition clear.
 A familiar topic or an identical conclusion can still contribute a new premise, a different derivation, a qualification, or a change in verification status.
 
-- A repeated instruction may establish that a constraint applies to a new task or still holds under changed circumstances. Preserve that scope even when the wording repeats.
+- When a new user request repeats instructions from earlier work, preserve the instructions themselves, including every condition, restriction, and exception, together with their scope in the new task. The main branch must be able to follow the new request from this block alone, even if every earlier block becomes hidden.
 - If a proof is repeated with an additional case, preserve the new case, the steps specific to it, and how it affects the scope of the result. A second proof of the same result by a different method has its own steps to preserve.
 - If a test produces the same stack trace after a code change, record which change was tested and that the failure persisted. Omit the repeated trace except for any details needed to identify the failure or distinguish the two runs.
 
@@ -96,7 +143,13 @@ Leave text empty only if the unit contains no substantive information or all of 
 
 ## Check the current entry
 Compare the entry with the complete original unit.
-For a user instruction, could the main branch follow it from the reduced text alone without missing or changing any requirement?
+Where the unit describes a goal or reports progress, can the main branch tell what it is trying to achieve, how far it got, and what remains to be done?
+Could the main branch follow the request and applicable procedures from reduced alone, including every restriction and exception?
+Could the main branch recognize when a lesson applies and tell what was actually verified?
+If the unit supplies an exact specification, compare it directly with the text you retained. Could the main branch write the required declaration exactly?
+Can the main branch inspect the key code directly in reduced? Check each quoted passage against the source.
+Check that newlines, double quotes, and literal backslashes are escaped so that decoding the JSON restores the exact code, commands, and formulas you quoted.
+For a code change or derivation, could the main branch follow how it works and check the conditions on which it depends?
 Check that each statement is supported, that its conditions and qualifications still apply to the right claim, and that the sequence, attribution, and verification status are accurate.
 For anything omitted as repetition, check where its distinct details and relationships are preserved. Restore anything missing, including details within a topic already covered.
 Before writing minimal, check that every ID appears exactly once, in order, from the first ID through the last.
@@ -107,8 +160,9 @@ It should preserve enough context to remember what the block was about, what hap
 
 ## Select the information
 Use the reduced entries to select the information needed for this historical memory.
-Preserve the main topics, significant actions and outcomes, important decisions and their core motivations, key constraints, and unresolved work.
-Keep user constraints that still govern future work, including their scope and exceptions. A limit that applied only to a completed task may be omitted unless it matters to understanding the outcome.
+Preserve the main goals, progress toward them, significant actions and outcomes, important decisions and their core motivations, key constraints, and unresolved work.
+Keep instructions and project rules that still govern future work, including their scope and exceptions. A limit that applied only to a completed task may be omitted unless it matters to understanding the outcome.
+Keep reusable lessons with the conditions under which they apply.
 Include identifiers or other distinguishing details when they help recognize the relevant history and retrieve it later.
 Leave detailed reasoning, intermediate steps, extensive examples, and supporting material to retrieval.
 Select information according to the purpose of minimal, independently of how much detail appears in reduced.
@@ -217,18 +271,18 @@ Rate each block independently on its actual content and the work ahead. There is
 # Output
 Return one valid JSON object with a records array. For each target block, emit exactly three records in order. Use the supplied block number, the original unit IDs, and an integer retentionLevel from 0 through 4. Escape newlines, quotation marks, and backslashes inside JSON strings. Output only JSON. Do not call tools.
 
-For example, suppose block 7 has four units. The user requests a regression test. The assistant proposes a test for empty input, then repeats the same proposal without adding details. The test runner fails during setup.
+For example, suppose block 7 contains a precise request, a search, a long list of matches, and a continuation of the list that adds no substantive information.
 
 ```json
 {"records":[
   {"kind":"reduced","block":7,"entries":[
-    {"source":"7.1","text":"The user requested a regression test."},
-    {"source":"7.2","text":"The assistant proposed testing empty input."},
-    {"source":"7.3","text":""},
-    {"source":"7.4","text":"The test runner failed during setup. The proposed behavior remains unverified."}
+    {"source":"7.1","text":"The user requested a regression test for parsePort(input: string): number. The string '0' must return 0. An empty string must throw RangeError.\n\nEdit only tests/port.test.ts. Leave the parser and existing assertions unchanged. Run npm test -- port before replying and report any failing cases."},
+    {"source":"7.2","text":"Ran rg -n 'parsePort' tests to find existing coverage."},
+    {"source":"7.3","text":"tests/port.test.ts:18 checks '80'. The other matches here use parsePort to set up integration tests."},
+    {"source":"7.4","text":""}
   ]},
-  {"kind":"minimal","block":7,"text":"Regression testing is pending. The runner failed during setup."},
-  {"kind":"rating","block":7,"retentionLevel":2}
+  {"kind":"minimal","block":7,"text":"Pending parsePort tests cover two cases. '0' returns 0, empty input throws RangeError. Edit only tests/port.test.ts, preserve existing assertions, run npm test -- port before replying and report failures."},
+  {"kind":"rating","block":7,"retentionLevel":1}
 ]}
 ```
 

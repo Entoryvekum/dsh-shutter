@@ -106,7 +106,8 @@ export async function readSummaryPreparationTargets(
 export function readDecisionPreparationTargets(
   task: DecisionTaskPreparation,
   original: FixedSessionSource,
-): readonly DecisionPromptTarget[] {
+  lateTexts: ReadonlyMap<string, unknown>,
+): readonly (DecisionPromptTarget & { readonly minimal: string })[] {
   const capture = original.capture
   if (
     task.rawEnd !== capture.rawEnd ||
@@ -167,7 +168,14 @@ export function readDecisionPreparationTargets(
         )
           throw new Error('Decision original member differs from its actual SQL identity')
       }
+      const minimal = prepared?.minimal ?? lateTexts.get(target.summary.minimalPayloadId)
+      if (
+        typeof minimal !== 'string' ||
+        canonicalJsonHash(minimal).hash !== target.summary.minimalPayloadId
+      )
+        throw new Error('Decision guidance lost its accepted minimal text')
       return Object.freeze({
+        minimal,
         number: target.blockNumber,
         hash: target.hash,
         representation: sample.sourceRepresentation,

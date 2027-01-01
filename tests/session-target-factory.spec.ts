@@ -1314,7 +1314,7 @@ describe('actual controlled fork source, constructor, SDK ownership and Runtime 
       const originalPrice = material.input.initializationRoot.price
       expect(material.input.initializationRoot.zeroGroups).toEqual([{ activityId: originalPrice.activityId,
         priceActivityId: originalPrice.activityId, routeId: originalPrice.rule.routeId, tierOrdinal: 0,
-        compressibleTokens: 0, unpreparedWaitingTokens: 0, compressibleTokenCalls: 0, unpreparedTokenCalls: 0 }])
+        compressibleTokens: 0, compressibleTokenCalls: 0 }])
       expect(material.input.rawPrefix).toHaveLength(C)
       expect(material.input.rawPrefix[earlyMessage.seq]).toEqual(earlyMessage)
       const originalEvents = material.input.rawPrefix as readonly SessionEvent[] // Actual collector validated the public envelopes.

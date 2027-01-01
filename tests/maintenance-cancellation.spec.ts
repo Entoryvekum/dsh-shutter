@@ -159,18 +159,21 @@ describe('explicit clean maintenance stop versus real failed IO', () => {
     } finally { release.resolve(); await Promise.allSettled([actual]); stop() }
   })
 
-  it('stops after successful late-summary payload IO before issuing the original-I plan Native work', async () => {
+  it.each(['prompt', 'plan'] as const)('stops after late-summary payload IO for the %s before issuing the original-I plan Native work', async stage => {
     const f = await maintenanceDecisionFixture({ count: 1, lateSummary: true }); fixtures.push(f)
     const actor = new AbortController(), reason = new Error('actor stopped after the late accepted summary payloads')
     const task = await f.binding.store.readMaintenanceTaskPreparation({ taskStartActivityId: f.task.taskStartActivityId })
     if (task.purpose !== 'decision') throw new Error('Decision fixture returned another task')
     expect(f.original.summaries).toEqual([])
-    const textIds = new Set(task.targets.flatMap(target => [target.summary.reducedPayloadId, target.summary.minimalPayloadId]))
+    // The prompt reads minimal first. Only a completed downgrade needs reduced for the plan.
+    const { reducedPayloadId, minimalPayloadId } = task.targets[0]!.summary
+    expect(reducedPayloadId).not.toBe(minimalPayloadId)
+    const stopId = stage === 'prompt' ? minimalPayloadId : reducedPayloadId
     const read = f.binding.store.readPayloads.bind(f.binding.store), inspect = f.meter.inspect.bind(f.meter)
     let stoppedAfterPayload = false, planAdmissions = 0
     vi.spyOn(f.binding.store, 'readPayloads').mockImplementation(async input => {
       const payloads = await read(input)
-      if (input.payloadIds.some(id => textIds.has(id))) { stoppedAfterPayload = true; actor.abort(reason) }
+      if (input.payloadIds.includes(stopId)) { stoppedAfterPayload = true; actor.abort(reason) }
       return payloads
     })
     vi.spyOn(f.meter, 'inspect').mockImplementation((input, signal) => {
@@ -181,8 +184,15 @@ describe('explicit clean maintenance stop versus real failed IO', () => {
     await expect(f.run(actor.signal)).rejects.toMatchObject({ name: 'MaintenanceTaskStopped', taskStartActivityId: f.task.taskStartActivityId, signal: actor.signal, cause: reason })
     expect(stoppedAfterPayload).toBe(true); expect(planAdmissions).toBe(0)
     const detail = await f.binding.store.readCallDetails({ kind: 'decision-task', taskStartActivityId: f.task.taskStartActivityId })
-    expect(detail.decision).toBeNull(); expect(detail.calls[0]!.end!.kind).toBe('complete')
-    expect(detail.calls[0]!.localBill.status).toBe('known'); expect(detail.calls[0]!.providerBill.status).toBe('known')
+    expect(detail.decision).toBeNull()
+    if (stage === 'prompt') {
+      expect(f.adapter.stream).not.toHaveBeenCalled()
+      expect(detail.calls).toEqual([])
+    } else {
+      expect(detail.calls).toHaveLength(1)
+      expect(detail.calls[0]!.end!.kind).toBe('complete')
+      expect(detail.calls[0]!.localBill.status).toBe('known'); expect(detail.calls[0]!.providerBill.status).toBe('known')
+    }
     expect(f.original.summaries).toEqual([]); expect(f.binding.signal.aborted).toBe(false)
   })
 

@@ -1,3 +1,4 @@
+import { validateReconstructionFactSources } from '../../src/storage/reconstruction/fact-ingress-validation.js'
 import { testSession } from '../test-session.js'
 import { DatabaseSync } from 'node:sqlite'
 import { describe,expect,it,vi } from 'vitest'
@@ -85,7 +86,7 @@ describe('closed reconstruction sources and fixed short transactions',()=>{
       expect(prefix(db,boundary)).toEqual([])
       const root=rootOf(db,boundary)
       expect(root.root.enrollment.activityId).toBe(2);expect(root.root.price.activityId).toBe(3)
-      expect(root.root.zeroGroups).toEqual([{activityId:3,routeId:1,priceActivityId:3,tierOrdinal:0,compressibleTokens:0,unpreparedWaitingTokens:0,compressibleTokenCalls:0,unpreparedTokenCalls:0}])
+      expect(root.root.zeroGroups).toEqual([{activityId:3,routeId:1,priceActivityId:3,tierOrdinal:0,compressibleTokens:0,compressibleTokenCalls:0}])
       expect(snapshot(db)).toEqual(before);expect(db.isTransaction).toBe(false)
       // An explicit SQLite-floor counterpart models a prior allocator high-water mark,
       // without claiming that a complete reconstruction writer has run.
@@ -161,12 +162,15 @@ describe('closed reconstruction sources and fixed short transactions',()=>{
     } finally {f.db.close()}
   })
 
-  it('clips a future interval exit at S and retains its original installation after a later complete summary',()=>{
+  it('retains volume-only evidence at S without creating an interval after a later summary',()=>{
     const f=accountingFixture()
     try {
       const accepted=acceptPrecheck(f.db,{...f.input(),blocks:[{blockNumber:blockNumber(1),sourceRepresentation:'raw',ratingActivityId:null,rawContextTokens:100,reducedContextTokens:null,minimalContextTokens:null,hiddenContextTokens:10,prefixContextTokens:5}]}).acceptance
       const boundary=captureReconstructionSource(f.db,{rawEnd:rawCut(f.session.seq)}),all=prefix(f.db,boundary)
-      expect(all.find(fact=>fact.kind==='block-measurement'&&fact.activityId===accepted.samples[0]!.activityId)).toMatchObject({sample:{sourceRepresentation:'raw'},interval:{exitActivityId:null}})
+      const volume=all.find(fact=>fact.kind==='block-measurement'&&fact.activityId===accepted.samples[0]!.activityId)
+      if(volume?.kind!=='block-measurement') throw new Error('Missing volume sample')
+      expect(volume).toMatchObject({sample:{sourceRepresentation:'raw'},interval:null})
+      expect(()=>validateReconstructionFactSources({...volume,interval:{measurementActivityId:volume.activityId,exitActivityId:null}})).toThrow('Interval source')
       const seal=activityId(Number(f.db.prepare('SELECT sealActivityId FROM blocks WHERE number=1').get()!.sealActivityId))
       const task=beginSummaryBatch(f.db,{kind:'fresh',sourceEndActivityId:seal,basisActivityId:boundary.S,instruction:'later actual summary',blockNumbers:[blockNumber(1)]})!
       const call=beginMaintenanceCall(f.db,{taskStartActivityId:task.batchStartActivityId,route:{provider:'p',model:'m'},price:f.rule(),generationOptions:{},baseCallStartActivityId:null,parts:[{payload:'fixed later summary input'}],cacheInput:noCache})
@@ -175,7 +179,7 @@ describe('closed reconstruction sources and fixed short transactions',()=>{
       const later=completeSummary(f.db,{batchStartActivityId:task.batchStartActivityId,results:[{blockNumber:blockNumber(1),acceptedAtValidationActivityId:validation.validationActivityId,reduced:'reduced',minimal:'minimal',retentionLevel:0,audit:auditFixture(1,'A'.repeat(43),'reduced','minimal',0)}]}).acceptance
       expect(later.completionActivityId).toBeGreaterThan(boundary.S)
       expect(f.db.prepare('SELECT summaryActivityId FROM blocks WHERE number=1').get()!.summaryActivityId).toBe(BigInt(later.completionActivityId))
-      expect(f.db.prepare('SELECT exitActivityId FROM economic_intervals WHERE measurementActivityId=?').get(accepted.samples[0]!.activityId)!.exitActivityId).not.toBeNull()
+      expect(f.db.prepare('SELECT exitActivityId FROM economic_intervals WHERE measurementActivityId=?').get(accepted.samples[0]!.activityId)).toBeUndefined()
       expect(prefix(f.db,boundary,1)).toEqual(all)
     } finally {f.db.close()}
   })

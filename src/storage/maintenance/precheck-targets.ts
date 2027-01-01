@@ -42,6 +42,7 @@ function readFixedPreparationState(database: DatabaseSync, basis: number) {
     COUNT(block.summaryActivityId) AS summarizedBlocks,
     SUM(block.representation='reduced') AS reducedBlocks,
     SUM(block.representation='minimal') AS minimalBlocks,
+    SUM(block.representation='distilled') AS distilledBlocks,
     SUM(block.representation='hidden') AS hiddenBlocks,
     SUM(block.summaryActivityId IS NULL AND block.volumeMeasurementActivityId IS NULL) AS missing,
     SUM(CASE WHEN block.summaryActivityId IS NULL AND block.volumeMeasurementActivityId IS NOT NULL
@@ -59,6 +60,7 @@ function readFixedPreparationState(database: DatabaseSync, basis: number) {
     summarizedBlocks: subtract('summarizedBlocks'),
     reducedBlocks: subtract('reducedBlocks'),
     minimalBlocks: subtract('minimalBlocks'),
+    distilledBlocks: subtract('distilledBlocks'),
     hiddenBlocks: subtract('hiddenBlocks'),
   }
   const pending: VolumeSummary = {
@@ -194,10 +196,32 @@ export function readPrecheckTargets(
     return {
       ...base,
       purpose: 'economic',
+      retryAfterEconomicRefusal: hasEconomicRefusal(database, fixed.basis),
       missing,
       candidates: plannedDowngrades(database, fixed.basis, candidates),
     }
   })
+}
+
+/** Pure read at b_I. Only completed automatic decisions with a shrinking plan and no
+ * permanent authorization count. A renewal or an interrupted application cannot reset
+ * the hurdle. The completion and decision primary keys bound the scan to this cycle. */
+function hasEconomicRefusal(database: DatabaseSync, basis: number): boolean {
+  return (
+    database
+      .prepare(
+        `SELECT 1 FROM decisions d
+    JOIN decision_tasks t ON t.endActivityId=d.activityId
+    JOIN local_measurements original ON original.activityId=t.contextMeasurementActivityId
+    JOIN local_measurements plan ON plan.activityId=d.netMeasurementActivityId
+    WHERE d.activityId>COALESCE((SELECT MAX(activityId) FROM compression_completions WHERE activityId<=?),0)
+      AND d.activityId<=? AND t.force=0 AND original.inputTokens>plan.inputTokens
+      AND NOT EXISTS (SELECT 1 FROM quality_measurement_references WHERE firstExhaustionMeasurementActivityId<=d.activityId)
+      AND NOT EXISTS (SELECT 1 FROM authorized_applications WHERE decisionActivityId=d.activityId)
+    LIMIT 1`,
+      )
+      .get(basis, basis) !== undefined
+  )
 }
 
 /** Pure original summary selection; only opening an actual batch enumerates this set. */
@@ -258,12 +282,9 @@ function readMissingEconomicTargets(
         " expiryActivityId IS NOT NULL\n      AND representation!='hidden' AND" +
         ' candidateMeasurementActivityId IS NULL AND (summaryActivityId<=? OR' +
         " (representation='raw' AND currentRatingActivityId=summaryActivityId)) AND" +
-        ' sealActivityId<=? AND number<? AND number!=?\n      UNION ALL SELECT number' +
-        ' FROM blocks INDEXED BY blocks_missing_unprepared WHERE sealActivityId IS NOT' +
-        ' NULL AND summaryActivityId IS NULL AND unpreparedMeasurementActivityId' +
-        ' IS NULL AND sealActivityId<=? AND number<? AND number!=? ORDER BY number',
+        ' sealActivityId<=? AND number<? AND number!=? ORDER BY number',
     )
-    .all(fixed.basis, fixed.basis, tool, user, fixed.basis, tool, user)
+    .all(fixed.basis, fixed.basis, tool, user)
     .flatMap((row) => {
       const number = blockNumber(integer(row.number))
       if (pending.has(number) || broken(number)) return []

@@ -1,3 +1,4 @@
+import { storePayload as payload } from '../accounting/payloads.js'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
   inspectPreparationAudit,
@@ -27,7 +28,6 @@ import type {
   SummaryCompletion,
   SummaryValidation,
 } from './maintenance-types.js'
-import { WaitingChanges } from '../accounting/waiting.js'
 
 type Row = Record<string, SQLOutputValue>
 function exact(value: unknown, names: string): void {
@@ -129,18 +129,6 @@ export function prepareSummaryCompletion(original: CompleteSummary): CompleteSum
   return { ...input, results }
 }
 
-/** Dictionary ownership is the enclosing source transaction; equality is checked on collision. */
-function payload(database: DatabaseSync, value: unknown): string {
-  const content = canonicalJsonHash(value)
-  const old = database
-    .prepare('SELECT payloadJson FROM request_payloads WHERE payloadId=?')
-    .get(content.hash)
-  if (old === undefined)
-    database.prepare('INSERT INTO request_payloads VALUES (?,?)').run(content.hash, content.json)
-  else if (old.payloadJson !== content.json)
-    throw new Error('Summary payload content-address collision')
-  return content.hash
-}
 function readPayload(database: DatabaseSync, id: SQLOutputValue | undefined): unknown {
   const address = text(id)
   const row = database
@@ -473,7 +461,7 @@ function acceptedValidation(
 
 /** The real complete batch, full results and their common-clock ratings are already installed.
  * Their new completion transaction invokes this once; command replay returns before it.
- * Only derived pointers/volume/waiting/statistics change: no source identity, payload, rating
+ * Only derived pointers/volume/statistics change: no source identity, payload, rating
  * or validation is allocated, and no current economics/quality is reevaluated here. */
 export function projectSummaryCompletion(database: DatabaseSync, id: ActivityId): void {
   if (!database.isTransaction)
@@ -524,15 +512,13 @@ export function projectSummaryCompletion(database: DatabaseSync, id: ActivityId)
   if (rows.length === 0) throw new Error('Summary projection has no complete fixed targets')
   // Current schema's accepted_source trigger forbids results outside these actual targets;
   // the left join additionally proves every fixed target retained its result and rating.
-  const waiting = new WaitingChanges(database, id)
   let removedTokens = 0n
   let missing = 0n
   for (const result of rows) {
-    const contribution = projectSummaryTarget(database, id, source, clock, result, waiting)
+    const contribution = projectSummaryTarget(database, id, source, clock, result)
     removedTokens += contribution.removedTokens
     missing += contribution.missing
   }
-  waiting.save()
   const volume = database
     .prepare('SELECT pendingTokens,pendingMeasurements FROM preparation_volume LIMIT 1')
     .get()
@@ -554,15 +540,14 @@ export function projectSummaryCompletion(database: DatabaseSync, id: ActivityId)
     .run(safeInteger(BigInt(integer(statistics.summarizedBlocks)) + BigInt(rows.length)))
 }
 
-/** Per-target source proof and projection in the original completion TX. The shared
- * WaitingChanges and signed first-volume contribution are never replaced by later samples. */
+/** Per-target source proof and projection in the original completion TX. The signed
+ * first-volume contribution is never replaced by later samples. */
 function projectSummaryTarget(
   database: DatabaseSync,
   id: ActivityId,
   source: Row,
   clock: Row,
   result: Row,
-  waiting: WaitingChanges,
 ) {
   let removedTokens = 0n
   let missing = 0n
@@ -586,7 +571,6 @@ function projectSummaryTarget(
     throw new Error('Summary projection escaped its original source seal')
   if (current.summaryActivityId !== null || current.representation !== 'raw')
     throw new Error('Summary projection was already applied or changed its original representation')
-  waiting.exit(number)
   if (current.volumeMeasurementActivityId === null) missing++
   else {
     const sample = database
@@ -620,7 +604,7 @@ function projectSummaryTarget(
 }
 
 /** The real batch end proves completion/idempotence. First acceptance atomically installs all
- * texts/ratings, removes old unknown membership/first volume and updates statistics. Later
+ * texts/ratings, removes the first-volume contribution and updates statistics. Later
  * current properties, exhaustion and silence cannot rewrite or invalidate that accepted fact. */
 export function completeSummary(
   database: DatabaseSync,

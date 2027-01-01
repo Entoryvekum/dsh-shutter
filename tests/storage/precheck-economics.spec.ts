@@ -41,7 +41,7 @@ describe('real fixed precheck economic capture and shared final composition',()=
     expect(source.basisActivityId).toBeGreaterThan(source.context.activityId);expect(source.rawEnd).toBe(f.session.seq)
     expect(source.targets.map(target=>target.interval.sample)).toEqual(f.accepted.samples)
     expect(source.targets.map(target=>target.targetRepresentation)).toEqual(['reduced','reduced'])
-    expect(source.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0},Hu:{status:'known',amount:0,knownSubtotal:0}})
+    expect(source.waiting).toEqual({Hkv:{status:'known',amount:0,knownSubtotal:0}})
     expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()!.n).toBe(before)
     expect(f.db.prepare('SELECT * FROM decision_tasks').all()).toEqual([])
     const result=evaluatePrecheckEconomics(source,reading(source))
@@ -62,7 +62,7 @@ describe('real fixed precheck economic capture and shared final composition',()=
     expect(after.waiting.Hkv.amount).toBe(210);expect(after.context).toEqual(first.context);expect(after.rawEnd).toBe(first.rawEnd)
   })
 
-  it('includes only the real original-I unprepared waiting interval alongside explicit prepared D',async()=>{
+  it('excludes unprepared volume from the economic comparison',async()=>{
     const f=await fixture({count:1})
     f.ordinary(f.session.append('system/message',{turn:1,step:1,message:createSystemMessage('actual unprepared block2')},{surfaceOp:'append'}))
     const end=f.session.append('user/message',createBlockEnd(readBlockTag(createBlockStart(2,Buffer.alloc(32,2).toString('base64url')))!),{surfaceOp:'append'});f.ordinary(end)
@@ -74,8 +74,8 @@ describe('real fixed precheck economic capture and shared final composition',()=
       blocks:[{blockNumber:blockNumber(2),sourceRepresentation:'raw',ratingActivityId:null,rawContextTokens:70000,reducedContextTokens:null,minimalContextTokens:null,hiddenContextTokens:50000,prefixContextTokens:0}]}).acceptance
     const call=f.foreground();f.finish(call)
     const source=capturePrecheckEconomics(f.db,input(f,{contextMeasurementActivityId:accepted.contextMeasurementActivityId}))
-    expect(source.targets.map(target=>target.interval.sample.blockNumber)).toEqual([1]);expect(source.waiting).toMatchObject({Hkv:{status:'known',amount:6},Hu:{status:'known',amount:2000}})
-    expect(transaction(f.db,false,()=>readSessionStatistics(f.db)).unpreparedWaitingTokens).toBe(20000)
+    expect(source.targets.map(target=>target.interval.sample.blockNumber)).toEqual([1]);expect(source.waiting).toMatchObject({Hkv:{status:'known',amount:6}})
+    expect(transaction(f.db,false,()=>readSessionStatistics(f.db)).compressibleTokens).toBe(60)
     expect(source.rawEnd).toBe(cut);expect(evaluatePrecheckEconomics(source,reading(source)).H).toEqual(source.waiting)
   })
 
@@ -116,7 +116,7 @@ describe('real fixed precheck economic capture and shared final composition',()=
     expect(evaluatePrecheckEconomics(unknown,reading(unknown)).cache.Kcache.status).toBe('unknown')
     const forced=other.task(undefined,undefined,{provider:'new',model:'route'},true),actual=forced.read(),fixed={...unknown,basisActivityId:actual.basisActivityId,context:actual.task.context,
       targets:actual.task.targets.map(target=>({interval:target.interval,targetRepresentation:'hidden' as const})),cache:actual.cache,tier:actual.tier,quality:actual.quality,inputs:actual.inputs,waiting:readSelectedWaitingAmounts(actual.waiting)}
-    const witness=reading(fixed),accepted=completeDecision(other.db,{taskStartActivityId:forced.started.taskStartActivityId,callEndActivityId:forced.end.endActivityId,choices:forced.choices,lowerTolerance:0.1,
+    const witness=reading(fixed),accepted=completeDecision(other.db,{taskStartActivityId:forced.started.taskStartActivityId,callEndActivityId:forced.end.endActivityId,choices:forced.choices,
       plan:witness.plan,economics:{basisActivityId:actual.basisActivityId,liveReferences:[],routes:witness.routes,preview:witness.preview}})
     expect(accepted.acceptance.authorizedBlockNumbers).toEqual([1,2]);expect(other.db.prepare('SELECT KStatus,Kcache FROM decisions WHERE activityId=?').get(accepted.acceptance.decisionActivityId)).toEqual({KStatus:'unknown',Kcache:null})
   })
@@ -139,7 +139,15 @@ describe('real fixed precheck economic capture and shared final composition',()=
     vi.spyOn(f.db,'prepare').mockImplementation(sql=>{queries.push(sql);return prepare(sql)})
     const value=capturePrecheckEconomics(f.db,input(f));expect(value.context.basisActivityId).toBe(f.source.context.basisActivityId)
     expect(queries.join('\n')).not.toMatch(/assembledResponseJson|replayMessageJson|controlOverridesJson|payload\.json|SELECT \* FROM (raw_events|maintenance_responses)/)
-    const group=queries.find(sql=>sql.includes('settled.priceActivityId=? AND settled.tierOrdinal=?'))!
+    // Full membership uses the current aggregate even if more raw events arrived.
+    // A proper subset must still use indexed predecessors to price the selected intervals.
+    const groupQuery='settled.priceActivityId=? AND settled.tierOrdinal=?'
+    expect(queries.some(sql=>sql.includes(groupQuery))).toBe(false)
+    queries.length=0
+    const subset=capturePrecheckEconomics(f.db,input(f,{targets:f.input.targets.slice(0,1)}))
+    expect(subset.targets).toHaveLength(1)
+    const group=queries.find(sql=>sql.includes(groupQuery))
+    expect(group).toBeDefined()
     expect(prepare('EXPLAIN QUERY PLAN '+group).all(value.quality.prices[0]!.activityId,0,value.basisActivityId).map(row=>String(row.detail)).join('\n')).toMatch(/foreground_settlements_group/)
   })
 

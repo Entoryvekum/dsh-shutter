@@ -20,7 +20,7 @@ const hash = (n: number) => Buffer.alloc(32, n).toString('base64url')
 function witnesses(source: DecisionEconomicSources, shared = 0): CompleteDecision {
   const D = source.task.targets.filter(target => target.choice.targetRepresentation !== target.interval.sample.sourceRepresentation)
   const reference = source.tier.previewSource?.reference
-  return { taskStartActivityId: source.task.taskStartActivityId, callEndActivityId: source.task.callEndActivityId, choices: source.task.targets.map(target => target.choice), lowerTolerance: 0.1,
+  return { taskStartActivityId: source.task.taskStartActivityId, callEndActivityId: source.task.callEndActivityId, choices: source.task.targets.map(target => target.choice),
     plan: { inputTokens: source.task.context.inputTokens, planTokens: 50, rewritePosition: 10, inputHash: hash(1), planHash: hash(2),
       coverage: D.map((target, i) => ({ id: String(target.choice.blockNumber), ranges: [{ start: 20 + i * 50, end: 40 + i * 50 }], start: 20 + i * 50, end: 40 + i * 50 })) },
     economics: { basisActivityId: source.basisActivityId, liveReferences: [], routes: source.cache.routes.map(route => ({ routeId: route.routeId, comparisons: route.alternatives.map(alternative => ({ source: alternative.source,
@@ -35,6 +35,11 @@ async function fresh(options: Parameters<typeof decisionEconomicFixture>[0] = {}
   const capture: CaptureDecisionEconomics = { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId, choices: task.choices, planInputTokens: 50, liveReferences: [] }
   const source = captureDecisionEconomics(f.db, capture)
   return { ...f, task, capture, source, input: witnesses(source) }
+}
+function retryThreshold(f: Pick<Awaited<ReturnType<typeof fixture>>, 'db'|'measure'>) {
+  const result = readPrecheckTargets(f.db, { purpose: 'economic', contextMeasurementActivityId: f.measure().contextMeasurementActivityId })
+  if (result.purpose !== 'economic') throw new Error('Expected an economic read')
+  return result.retryAfterEconomicRefusal
 }
 async function completedRealTerm() {
   const f = await fixture(), price = { fixedCost: 7, tiers: [
@@ -92,7 +97,34 @@ describe('complete original decision / frozen economics / permanent authorizatio
     expect(prepare('SELECT retentionLevel,foregroundHistoryMeasurementActivityId FROM block_ratings WHERE activityId=? ORDER BY blockNumber').all(d)).toEqual([{ retentionLevel: 1n, foregroundHistoryMeasurementActivityId: BigInt(f.source.task.foregroundHistoryMeasurementActivityId) }, { retentionLevel: 4n, foregroundHistoryMeasurementActivityId: BigInt(f.source.task.foregroundHistoryMeasurementActivityId) }])
     expect(prepare('SELECT candidateMeasurementActivityId,expiryActivityId FROM blocks WHERE number<=2').all()).toEqual([{ candidateMeasurementActivityId: null, expiryActivityId: null }, { candidateMeasurementActivityId: null, expiryActivityId: null }])
     expect(prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
+    expect(retryThreshold(f)).toBe(false)
     expect(completeDecision(f.db, input).changed).toBe(false)
+  })
+
+  it('holds a single retry flag across repeated unknown economics and full renewal', async () => {
+    const f = await fixture()
+    const route = { provider: 'new', model: 'never-priced' }
+    expect(retryThreshold(f)).toBe(false)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const task = f.task(f.measure().contextMeasurementActivityId, undefined, route)
+      const input = witnesses(task.read())
+      expect(completeDecision(f.db, input).acceptance.authorizedBlockNumbers).toEqual([])
+      expect(completeDecision(f.db, input).changed).toBe(false)
+      expect(retryThreshold(f)).toBe(true)
+    }
+    const renew = f.task(f.measure().contextMeasurementActivityId)
+    completeDecision(f.db, { taskStartActivityId: renew.started.taskStartActivityId, callEndActivityId: renew.end.endActivityId,
+      choices: renew.choices.map(choice => ({...choice, targetRepresentation: 'raw', retentionLevel: 4})), plan: null, economics: null })
+    expect(retryThreshold(f)).toBe(true)
+  })
+
+  it('waits for completion even after a subsequent forced authorization', async () => {
+    const f = await fixture()
+    const denied = f.task(undefined, undefined, {provider:'new', model:'never-priced'})
+    completeDecision(f.db, witnesses(denied.read()))
+    const forced = f.task(f.measure().contextMeasurementActivityId, undefined, undefined, true)
+    expect(completeDecision(f.db, witnesses(forced.read())).acceptance.authorizedBlockNumbers).toEqual([1,2])
+    expect(retryThreshold(f)).toBe(true)
   })
 
   it('renews only unchanged members while economic rejection keeps degraded choices and their original H interval', async () => {
@@ -107,6 +139,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
     const read = (contextMeasurementActivityId: typeof old) => {
       const current = readPrecheckTargets(f.db, {purpose:'economic', contextMeasurementActivityId})
       if (current.purpose !== 'economic') throw new Error('Expected economic candidates')
+      expect(current.retryAfterEconomicRefusal).toBe(contextMeasurementActivityId !== old)
       const targets = current.candidates.map(({interval: {sample}}) => ({blockNumber:sample.blockNumber, measurementActivityId:sample.activityId}))
       const captured = capturePrecheckEconomics(f.db,{contextMeasurementActivityId, targets, schedulingRoute:{provider:'changed',model:'new'}, planInputTokens:50, liveReferences:[]})
       expect(captured.targets.map(t=>t.targetRepresentation)).toEqual(current.candidates.map(t=>t.targetRepresentation))
@@ -221,7 +254,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
         parts: [{ payload: 'complete unchanged reduced choice' }], cacheInput: { referenceStatus: 'none', referenceInputHash: null, sharedPrefixTokens: 0, estimationRule: 'ideal-prefix-v1' } })
       const end = finishMaintenanceCall(f.db, { startActivityId: call.startActivityId, endKind: 'complete', pullObserved: true,
         response: prepareMaintenanceResponse({ streamOutcome: { finish: { kind: 'stop' } }, assembledResponse: [{ type: 'text', text: 'renew reduced' }], replayMessage: null, retainedToolCalls: null }) }).acceptance
-      const input: CompleteDecision = { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices: [{ blockNumber: blockNumber(1), hash: 'A'.repeat(43), targetRepresentation: 'reduced', retentionLevel: 2 }], lowerTolerance: 0.1, plan: null, economics: null }
+      const input: CompleteDecision = { taskStartActivityId: task.taskStartActivityId, callEndActivityId: end.endActivityId, choices: [{ blockNumber: blockNumber(1), hash: 'A'.repeat(43), targetRepresentation: 'reduced', retentionLevel: 2 }], plan: null, economics: null }
       const result = completeDecision(f.db, input)
       expect(completeDecision(f.db, input)).toEqual({ acceptance: result.acceptance, changed: false })
       // Deliberate stored-content corruption, matching the supplied bad choice so this
@@ -264,20 +297,22 @@ describe('complete original decision / frozen economics / permanent authorizatio
     expect(() => completeDecision(f.db, replay)).toThrow('Conflicting completed adopted preview')
   })
 
-  it.each([300, 301])('accepts the full force decision but refuses nonpositive actual complete net at L1=%i', async planTokens => {
-    const f = await fresh({}, true), input = { ...f.input, plan: { ...f.input.plan!, planTokens } }
+  it.each([[false,300],[true,300],[false,301],[true,301]] as const)('excludes nonpositive net from economic refusals (force %s, plan %i)', async (force,planTokens) => {
+    const f = await fresh({}, force), input = { ...f.input, plan: { ...f.input.plan!, planTokens } }
     const result = completeDecision(f.db, input)
     expect(result.acceptance.planMeasurementActivityId).not.toBeNull(); expect(result.acceptance.authorizedBlockNumbers).toEqual([])
     expect(f.db.prepare('SELECT COUNT(*) n FROM decision_choices').get()!.n).toBe(2n)
     expect(completeDecision(f.db, input).changed).toBe(false)
+    expect(retryThreshold(f)).toBe(false)
   })
 
-  it('stores an already-started task complete after late first exhaustion without authorizing force replacement', async () => {
-    const f = await fresh({}, true); f.measure(896000); f.measure(400)
+  it.each([false,true])('excludes a late hard stop from economic refusals (force %s)', async force => {
+    const f = await fresh({}, force); f.measure(896000); f.measure(400)
     const source = captureDecisionEconomics(f.db, f.capture), input = witnesses(source), result = completeDecision(f.db, input)
     expect(result.acceptance.authorizedBlockNumbers).toEqual([])
     expect(f.db.prepare('SELECT qualityStatus,Hquality FROM decisions').get()).toEqual({ qualityStatus: 'not-applicable', Hquality: null })
     expect(completeDecision(f.db, input).changed).toBe(false)
+    expect(retryThreshold(f)).toBe(false)
   })
 
   it('rejects an advanced tail before any plan or choices are accepted, and requires an explicit new capture', async () => {
@@ -289,7 +324,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
     expect(completeDecision(f.db, updated).changed).toBe(true)
   })
 
-  it.each(['minimal', 'hidden'] as const)(
+  it.each(['minimal', 'distilled', 'hidden'] as const)(
     'rejects raw to %s at capture and commit without consuming the task',
     async (targetRepresentation) => {
       const f = await fresh({}, targetRepresentation === 'hidden')
@@ -332,7 +367,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
     const input = witnesses(captureDecisionEconomics(f.db, { ...f.capture, choices })), previous = f.db.prepare('SELECT * FROM session_statistics').get(), prepare = f.db.prepare.bind(f.db), failure = new Error('second choice failed')
     const spy = vi.spyOn(f.db, 'prepare').mockImplementation(sql => {
       const statement = prepare(sql)
-      if (sql === 'INSERT INTO decision_choices VALUES (?,?,?,?)') { const run = statement.run.bind(statement); vi.spyOn(statement, 'run').mockImplementation((...args: unknown[]) => { if (args[1] === 2) throw failure; return run(...args as never[]) }) }
+      if (sql === 'INSERT INTO decision_choices VALUES (?,?,?,?,?,?,?)') { const run = statement.run.bind(statement); vi.spyOn(statement, 'run').mockImplementation((...args: unknown[]) => { if (args[1] === 2) throw failure; return run(...args as never[]) }) }
       return statement
     })
     expect(() => completeDecision(f.db, input)).toThrow(failure); spy.mockRestore()
@@ -362,7 +397,7 @@ describe('complete original decision / frozen economics / permanent authorizatio
 
   it('does not confuse immutable completed content conflicts with damaged stored source promises', async () => {
     const f = await fresh(), result = completeDecision(f.db, f.input)
-    expect(() => completeDecision(f.db, { ...f.input, lowerTolerance: 0.2 })).toThrow('Conflicting')
+    expect(() => completeDecision(f.db, { ...f.input, lowerTolerance: 0.2 } as CompleteDecision)).toThrow()
     const wrong = structuredClone(f.input) as any; wrong.economics.routes[0].comparisons[0].sharedPrefixTokens = 1
     expect(() => completeDecision(f.db, wrong)).toThrow('Conflicting completed ordered')
     const changedPlan = { ...f.input, plan: { ...f.input.plan!, planTokens: 51 } }

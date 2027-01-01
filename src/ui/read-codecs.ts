@@ -47,7 +47,7 @@ export const RawRangeSchema = z
   .strictObject({ fromSeq: seq, toSeq: cut })
   .refine((value) => value.fromSeq <= value.toSeq, 'Loaded raw range is reversed')
 const raw = z.strictObject({ activityId: A, seq, eventType: z.string().min(1), eventHash: payload })
-const representation = z.enum(['raw', 'reduced', 'minimal', 'hidden'])
+const representation = z.enum(['raw', 'reduced', 'minimal', 'distilled', 'hidden'])
 const purpose = z.enum(['foreground', 'summary', 'decision'])
 const quantities = z.strictObject({
   uncachedInput: unsigned,
@@ -98,6 +98,7 @@ const sample = z.strictObject({
   rawContextTokens: unsigned,
   reducedContextTokens: unsigned.nullable(),
   minimalContextTokens: unsigned.nullable(),
+  distilledContextTokens: unsigned.optional(),
   hiddenContextTokens: unsigned,
   prefixContextTokens: unsigned,
 })
@@ -164,16 +165,16 @@ export const OverviewSchema: z.ZodType<Overview> = z.strictObject({
   basisActivityId: basis,
   acceptedRawEnd: cut,
   foregroundHistory: history.nullable(),
-  waiting: z.strictObject({ Hkv: EconomicAmountSchema, Hu: EconomicAmountSchema }),
+  waiting: z.strictObject({ Hkv: EconomicAmountSchema }),
   statistics: z.strictObject({
     sealedBlocks: unsigned,
     summarizedBlocks: unsigned,
     reducedBlocks: unsigned,
     minimalBlocks: unsigned,
+    distilledBlocks: unsigned,
     hiddenBlocks: unsigned,
     completedCompressions: unsigned,
     compressibleTokens: signed,
-    unpreparedWaitingTokens: unsigned,
   }),
   rawBlocks: unsigned,
   volume: z.strictObject({ pendingTokens: signed, pendingMeasurements: unsigned }),
@@ -218,6 +219,14 @@ const block = z.strictObject({
   sealActivityId: A.nullable(),
   foregroundHistoryMeasurementActivityId: A.nullable(),
   representation,
+  distillation: z
+    .strictObject({
+      taskStartActivityId: A,
+      payloadId: payload,
+      contextTokens: unsigned,
+      hiddenTokens: unsigned,
+    })
+    .optional(),
   summary: z
     .strictObject({
       completionActivityId: A,
@@ -246,7 +255,6 @@ const block = z.strictObject({
     openToolCallIds: z.array(z.string().min(1)),
   }),
   candidateMeasurementActivityId: A.nullable(),
-  unpreparedMeasurementActivityId: A.nullable(),
   volumeMeasurementActivityId: A.nullable(),
   sample: sample.nullable(),
 })
@@ -425,6 +433,19 @@ const choice = z.discriminatedUnion('targetRepresentation', [
   z.strictObject({
     blockNumber: number,
     hash: encoding,
+    targetRepresentation: z.literal('distilled'),
+    retentionLevel: z.literal(4),
+    distillation: z
+      .strictObject({
+        text: z.string().refine((value) => value.trim().length > 0 && value.isWellFormed()),
+        contextTokens: unsigned,
+        hiddenTokens: unsigned,
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    blockNumber: number,
+    hash: encoding,
     targetRepresentation: z.literal('hidden'),
     retentionLevel: z.null(),
   }),
@@ -442,7 +463,6 @@ const choice = z.discriminatedUnion('targetRepresentation', [
 const acceptedDecision = z.strictObject({
   activityId: A,
   decisionKey: z.string().min(1),
-  lowerTolerance: finite.nonnegative(),
   force: z.boolean(),
   modelRule: z.string().min(1),
   choices: z.array(choice),

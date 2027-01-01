@@ -23,7 +23,7 @@ const selection = (id: ReturnType<typeof activityId>) => ({ kind: 'decision-task
 function finishDecision(f: Awaited<ReturnType<typeof fixture>>, task: ReturnType<typeof f.task>, c = 0) {
   const source = captureDecisionEconomics(f.db, { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId, choices: task.choices, planInputTokens: 50, liveReferences: [] })
   const reference = source.tier.previewSource?.reference, hash = (value: number) => Buffer.alloc(32, value).toString('base64url')
-  const input: CompleteDecision = { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId, choices: task.choices, lowerTolerance: 0.1,
+  const input: CompleteDecision = { taskStartActivityId: task.started.taskStartActivityId, callEndActivityId: task.end.endActivityId, choices: task.choices,
     plan: { inputTokens: source.task.context.inputTokens, planTokens: 50, rewritePosition: 10, inputHash: hash(1), planHash: hash(2), coverage: task.choices.map((choice, index) => ({ id: String(choice.blockNumber), ranges: [{ start: 20 + index * 50, end: 40 + index * 50 }], start: 20 + index * 50, end: 40 + index * 50 })) },
     economics: { basisActivityId: source.basisActivityId, liveReferences: [], routes: source.cache.routes.map(route => ({ routeId: route.routeId, comparisons: route.alternatives.map(alternative => ({ source: alternative.source,
       referenceInputHash: alternative.source.kind === 'call' ? hash(route.routeId + 2) : null, sharedPrefixTokens: alternative.source.kind === 'none' ? 0 : alternative.source.kind === 'unassociated' ? null : c })) })),
@@ -65,7 +65,7 @@ describe('addressed historical decision/task details', () => {
   it('returns all-renewal NA without a plan, while force and the static model rule remain independent', async () => {
     const f = await fixture(), d = f.renew(), task = activityId(Number(f.db.prepare('SELECT resultOfActivityId FROM activities WHERE activityId=?').get(d)!.resultOfActivityId))
     const first = readCallDetails(f.db, selection(task)).decision!
-    expect(first).toMatchObject({ activityId: d, decisionKey: JSON.stringify(['decision-source', task]), force: true, lowerTolerance: 0.1,
+    expect(first).toMatchObject({ activityId: d, decisionKey: JSON.stringify(['decision-source', task]), force: true,
       modelRule: JSON.stringify(['fixed-source-cache-v1', 'common-support-v1', 'token-quality-v1']), plan: null, authorizedBlockNumbers: [], cacheEvidence: [], tierTerms: [], uncachedTargets: [], receipts: [] })
     expect(first.choices).toEqual(f.input.targets.map(target => ({ blockNumber: target.blockNumber, hash: Buffer.alloc(32, target.blockNumber).toString('base64url'), targetRepresentation: 'raw', retentionLevel: 2 })))
     expect(Object.values(first.amounts)).toEqual(Array.from({ length: 5 }, () => ({ status: 'not-applicable', amount: null })))

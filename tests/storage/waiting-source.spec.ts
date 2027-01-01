@@ -25,7 +25,7 @@ describe('one actual source waiting contribution',()=>{
     expect(prepare('SELECT COUNT(*) n FROM price_adoptions').get()!.n).toBe(3n)
   })
 
-  it('subtracts a source exit only through (s,e), then adds the same event once to remaining members in one tail per group',()=>{
+  it('keeps volume-only samples outside waiting across settlement and protection',()=>{
     const f=fixture(),{db}=f
     acceptPrecheck(db,{...f.firstInput,blocks:[{blockNumber:blockNumber(1),sourceRepresentation:'raw',ratingActivityId:null,rawContextTokens:100,reducedContextTokens:null,minimalContextTokens:null,hiddenContextTokens:20,prefixContextTokens:10}]})
     const prior=f.finish(f.fore()),call=f.fore(),stream=new AssistantStreamAccumulator()
@@ -41,9 +41,9 @@ describe('one actual source waiting contribution',()=>{
       db.prepare("UPDATE call_accounting_counts SET openCalls=openCalls-1 WHERE routeId=? AND purpose='foreground'").run(call.routeId)
       return raw.activityId
     })
-    expect(db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history WHERE activityId=?').get(prior.endActivityId)!.unpreparedTokenCalls).toBe(80n)
-    expect(db.prepare('SELECT unpreparedWaitingTokens,unpreparedTokenCalls FROM foreground_waiting_history WHERE activityId=?').all(id)).toEqual([{unpreparedWaitingTokens:0n,unpreparedTokenCalls:0n}])
-    expect(db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(0n)
+    expect(db.prepare('SELECT compressibleTokenCalls FROM foreground_waiting_history WHERE activityId=?').get(prior.endActivityId)!.compressibleTokenCalls).toBe(0n)
+    expect(db.prepare('SELECT compressibleTokens,compressibleTokenCalls FROM foreground_waiting_history WHERE activityId=?').all(id)).toEqual([{compressibleTokens:0n,compressibleTokenCalls:0n}])
+    expect(db.prepare('SELECT compressibleTokens FROM session_statistics').get()!.compressibleTokens).toBe(0n)
     expect(db.prepare('SELECT COUNT(*) n FROM foreground_waiting_history WHERE activityId=?').get(id)!.n).toBe(1n)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })

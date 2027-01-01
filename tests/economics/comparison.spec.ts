@@ -10,53 +10,49 @@ import type { EconomicAuthorizationInput, EconomicComponents } from '../../src/e
 import { price, sample } from './fixtures.js'
 
 function components(overrides: Partial<EconomicComponents> = {}): EconomicComponents {
-  return { Hkv: knownAmount(10), Hu: knownAmount(5), J: knownAmount(3), Bnow: knownAmount(4), Hquality: knownAmount(2), ...overrides }
+  return { Hkv: knownAmount(10), J: knownAmount(3), Bnow: knownAmount(4), Hquality: knownAmount(2), ...overrides }
 }
 function authorization(overrides: Partial<EconomicAuthorizationInput> = {}): EconomicAuthorizationInput {
   return { downgradeCount: 1, beforeTokens: 1_000, afterTokens: 900, force: false, exhausted: false,
-    Hmin: knownAmount(20), K: knownAmount(10), lowerTolerance: 0.1, ...overrides }
+    H: knownAmount(20), K: knownAmount(10), ...overrides }
 }
 
 describe('one economic policy decomposition', () => {
-  it('uses the same prepared J/B/whole quality in both comparison quantities and adds only Hu to the upper one', () => {
-    expect(combineEconomicAmounts(components())).toEqual({ Hmin: knownAmount(19), Hmax: knownAmount(24), qualityIgnored: false })
-    const lower = combineEconomicAmounts(components({ Hu: unknownAmount(500) }))
-    expect(lower.Hmin.amount).toBe(19)
-    expect(lower.Hmax).toEqual({ status: 'unknown', amount: null, knownSubtotal: 519 })
-    expect(readEconomicAuthorization(authorization({ Hmin: lower.Hmin })).allowed).toBe(true)
+  it('includes waiting, J, B and the whole quality term once', () => {
+    expect(combineEconomicAmounts(components())).toEqual({ H: knownAmount(19), qualityIgnored: false })
   })
 
   it('ignores only the unknown quality contribution without promoting its subtotal or changing the source status', () => {
     const Hquality = unknownAmount(999)
     const result = combineEconomicAmounts(components({ Hquality }))
-    expect(result).toEqual({ Hmin: knownAmount(17), Hmax: knownAmount(22), qualityIgnored: true })
+    expect(result).toEqual({ H: knownAmount(17), qualityIgnored: true })
     expect(Hquality).toEqual({ status: 'unknown', amount: null, knownSubtotal: 999 })
-    expect(readEconomicAuthorization(authorization({ Hmin: result.Hmin, K: knownAmount(100) })).allowed).toBe(false)
+    expect(readEconomicAuthorization(authorization({ H: result.H, K: knownAmount(100) })).allowed).toBe(false)
   })
 
   it('preserves unknown historical/cache amounts as incomplete rather than borrowing their subtotals', () => {
     for (const patch of [{ Hkv: unknownAmount(100) }, { Bnow: unknownAmount(100) }, { J: unknownAmount(100) }]) {
       const result = combineEconomicAmounts(components(patch))
-      expect(result.Hmin.status).toBe('unknown')
-      expect(result.Hmin.amount).toBeNull()
-      expect(readEconomicAuthorization(authorization({ Hmin: result.Hmin })).reason).toBe('economic-unknown')
+      expect(result.H.status).toBe('unknown')
+      expect(result.H.amount).toBeNull()
+      expect(readEconomicAuthorization(authorization({ H: result.H })).reason).toBe('economic-unknown')
     }
   })
 
   it('uses only a proved J lower bound while retaining its missing complete amount', () => {
     const J = { status: 'omitted-positive' as const, amount: null, knownSubtotal: 1 }
     const result = combineEconomicAmounts(components({ J }))
-    expect(result.Hmin).toEqual({ status: 'omitted-positive', amount: null, knownSubtotal: 17 })
-    expect(readEconomicAuthorization(authorization({ Hmin: result.Hmin, K: knownAmount(18), lowerTolerance: 0 })).allowed).toBe(false)
-    expect(readEconomicAuthorization(authorization({ Hmin: result.Hmin, K: knownAmount(16), lowerTolerance: 0 })).allowed).toBe(true)
+    expect(result.H).toEqual({ status: 'omitted-positive', amount: null, knownSubtotal: 17 })
+    expect(readEconomicAuthorization(authorization({ H: result.H, K: knownAmount(18) })).allowed).toBe(false)
+    expect(readEconomicAuthorization(authorization({ H: result.H, K: knownAmount(16) })).allowed).toBe(true)
     expect(J.amount).toBeNull()
     expect(() => combineEconomicAmounts(components({ Bnow: J }))).toThrow('Only J')
   })
 
   it('keeps signed sums, approximation labels and known zero distinct from empty D', () => {
-    expect(combineEconomicAmounts(components({ Hkv: knownAmount(-9), J: knownAmount(3, 'approximate'), Bnow: knownAmount(4) })).Hmin).toEqual({ status: 'approximate', amount: 0, knownSubtotal: 0 })
+    expect(combineEconomicAmounts(components({ Hkv: knownAmount(-9), J: knownAmount(3, 'approximate'), Bnow: knownAmount(4) })).H).toEqual({ status: 'approximate', amount: 0, knownSubtotal: 0 })
     const na = notApplicableAmount()
-    expect(combineEconomicAmounts({ Hkv: na, Hu: na, J: na, Bnow: na, Hquality: na })).toEqual({ Hmin: na, Hmax: na, qualityIgnored: false })
+    expect(combineEconomicAmounts({ Hkv: na, J: na, Bnow: na, Hquality: na })).toEqual({ H: na, qualityIgnored: false })
     expect(() => combineEconomicAmounts(components({ Bnow: na }))).toThrow('empty downgrade scope')
     expect(() => combineEconomicAmounts(components({ Hkv: knownAmount(Number.MAX_VALUE), J: knownAmount(Number.MAX_VALUE) }))).toThrow('Non-finite')
   })
@@ -96,18 +92,18 @@ describe('one economic policy decomposition', () => {
 })
 
 describe('necessary final economic authorization checks', () => {
-  it('keeps the strict lower tolerance and known K zero semantics', () => {
-    expect(readEconomicAuthorization(authorization({ Hmin: knownAmount(9) }))).toMatchObject({ allowed: false, reason: 'below-threshold' })
-    expect(readEconomicAuthorization(authorization({ Hmin: knownAmount(9.01) }))).toMatchObject({ allowed: true, reason: 'economic-threshold' })
-    expect(readEconomicAuthorization(authorization({ Hmin: knownAmount(0), K: knownAmount(0) })).allowed).toBe(false)
-    expect(readEconomicAuthorization(authorization({ Hmin: knownAmount(1), K: knownAmount(0) })).allowed).toBe(true)
+  it('keeps the strict final cost hurdle and known K zero semantics', () => {
+    expect(readEconomicAuthorization(authorization({ H: knownAmount(10) }))).toMatchObject({ allowed: false, reason: 'below-threshold' })
+    expect(readEconomicAuthorization(authorization({ H: knownAmount(10.01) }))).toMatchObject({ allowed: true, reason: 'economic-threshold' })
+    expect(readEconomicAuthorization(authorization({ H: knownAmount(0), K: knownAmount(0) })).allowed).toBe(false)
+    expect(readEconomicAuthorization(authorization({ H: knownAmount(1), K: knownAmount(0) })).allowed).toBe(true)
   })
 
   it('honors manual intent with legitimate unknown K/J/B/H while preserving every null amount', () => {
     const sources = components({ Hkv: unknownAmount(5), J: unknownAmount(7), Bnow: unknownAmount(9), Hquality: unknownAmount(0) })
     const total = combineEconomicAmounts(sources), K = unknownAmount(3)
-    expect(readEconomicAuthorization(authorization({ force: false, Hmin: total.Hmin, K })).reason).toBe('economic-unknown')
-    expect(readEconomicAuthorization(authorization({ force: true, Hmin: total.Hmin, K }))).toEqual({ allowed: true, netTokens: 100, reason: 'force' })
+    expect(readEconomicAuthorization(authorization({ force: false, H: total.H, K })).reason).toBe('economic-unknown')
+    expect(readEconomicAuthorization(authorization({ force: true, H: total.H, K }))).toEqual({ allowed: true, netTokens: 100, reason: 'force' })
     expect([sources.Hkv.amount, sources.J.amount, sources.Bnow.amount, K.amount]).toEqual([null, null, null, null])
   })
 
@@ -116,15 +112,15 @@ describe('necessary final economic authorization checks', () => {
   })
 
   it('does not infer actual net from positive historical x or let force clear hard exhaustion', () => {
-    expect(readEconomicAuthorization(authorization({ force: true, Hmin: knownAmount(999), afterTokens: 1_001 })).allowed).toBe(false)
-    expect(readEconomicAuthorization(authorization({ force: true, exhausted: true, Hmin: unknownAmount(0), K: unknownAmount(0) })).reason).toBe('hard-exhaustion')
+    expect(readEconomicAuthorization(authorization({ force: true, H: knownAmount(999), afterTokens: 1_001 })).allowed).toBe(false)
+    expect(readEconomicAuthorization(authorization({ force: true, exhausted: true, H: unknownAmount(0), K: unknownAmount(0) })).reason).toBe('hard-exhaustion')
   })
 
   it('leaves all-renewal without net or authorization and rejects inconsistent nonempty/NA sources', () => {
     const na = notApplicableAmount()
-    expect(readEconomicAuthorization(authorization({ downgradeCount: 0, afterTokens: null, Hmin: na, K: na }))).toEqual({ allowed: false, netTokens: null, reason: 'empty-targets' })
+    expect(readEconomicAuthorization(authorization({ downgradeCount: 0, afterTokens: null, H: na, K: na }))).toEqual({ allowed: false, netTokens: null, reason: 'empty-targets' })
     expect(() => readEconomicAuthorization(authorization({ force: true, K: na }))).toThrow('inapplicable economic sources')
-    expect(() => readEconomicAuthorization(authorization({ force: true, Hmin: na }))).toThrow('inapplicable economic sources')
+    expect(() => readEconomicAuthorization(authorization({ force: true, H: na }))).toThrow('inapplicable economic sources')
     expect(() => readEconomicAuthorization(authorization({ downgradeCount: 0 }))).toThrow('Empty downgrades')
     expect(() => readEconomicAuthorization(authorization({ afterTokens: null }))).toThrow('complete plan measurement')
     expect(() => readEconomicAuthorization(authorization({ force: true, K: unknownAmount(-1) }))).toThrow('known subtotal must be nonnegative')
@@ -132,7 +128,7 @@ describe('necessary final economic authorization checks', () => {
 
   it('checks only frozen original scalars rather than looking up prices or current context during consistency checking', () => {
     const frozen = authorization(), old = readEconomicAuthorization(frozen)
-    const changed = readEconomicAuthorization({ ...frozen, Hmin: unknownAmount(0), K: unknownAmount(0) })
+    const changed = readEconomicAuthorization({ ...frozen, H: unknownAmount(0), K: unknownAmount(0) })
     expect(changed.allowed).toBe(false) // A new request can have different evidence; it cannot revoke the old result.
     expect(old).toEqual({ allowed: true, netTokens: 100, reason: 'economic-threshold' })
     expect(Object.isFrozen(old)).toBe(true)

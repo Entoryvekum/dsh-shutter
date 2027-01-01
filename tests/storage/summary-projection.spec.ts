@@ -80,13 +80,13 @@ describe('same-source complete-summary derived projection',()=>{
     const f=await fixture([number])
     try {
       expect(f.before.volume).toEqual({pendingTokens:70000,pendingMeasurements:0})
-      expect(f.before.statistics).toMatchObject({compressibleTokens:-20,unpreparedWaitingTokens:20000})
+      expect(f.before.statistics).toMatchObject({compressibleTokens:-20})
       validatePreparationVolume(f.before.statistics,f.before.volume)
       expect(()=>projectSummaryCompletion(f.target,f.fact.activityId)).toThrow('actual completion transaction')
       transaction(f.target,true,()=>f.install())
       expect(derived(f.target)).toEqual(derived(f.source.db))
-      const last=f.target.prepare('SELECT compressibleTokenCalls,unpreparedTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!
-      expect(last).toEqual({compressibleTokenCalls:-20n,unpreparedTokenCalls:number===2 ? 20000n : 0n})
+      const last=f.target.prepare('SELECT compressibleTokenCalls FROM foreground_waiting_history ORDER BY activityId DESC LIMIT 1').get()!
+      expect(last).toEqual({compressibleTokenCalls:-20n})
       expect(f.target.prepare('SELECT pendingTokens,pendingMeasurements FROM preparation_volume').get()).toEqual({pendingTokens:number===2 ? 20000n : 50000n,pendingMeasurements:0n})
       expect(f.target.prepare('SELECT candidateMeasurementActivityId FROM blocks WHERE number=1').get()!.candidateMeasurementActivityId).not.toBeNull()
       expect(f.fact.ratings[0]!.foregroundHistoryMeasurementActivityId).toBe(f.seals.get(number)!.foregroundHistoryMeasurementActivityId)

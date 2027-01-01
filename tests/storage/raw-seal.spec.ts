@@ -59,14 +59,14 @@ function waitingFixture() {
     const route=Number(f.db.prepare('SELECT COUNT(*) n FROM foreground_settlements').get()!.n)+1
     f.db.prepare('INSERT INTO foreground_settlements VALUES (?,1,1,?,0,?,?,?)').run(event,originalPrice,route,ordinal,ordinal)
     const stats=f.db.prepare('SELECT * FROM session_statistics').get()!,tail=f.db.prepare('SELECT * FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY activityId DESC LIMIT 1').get(originalPrice)!
-    f.db.prepare('INSERT INTO foreground_waiting_history VALUES (?,1,?,0,?,?,?,?)').run(event,originalPrice,stats.compressibleTokens!,stats.unpreparedWaitingTokens!,
-      tail.compressibleTokenCalls!,BigInt(tail.unpreparedTokenCalls as bigint)+BigInt(stats.unpreparedWaitingTokens as bigint))
+    f.db.prepare('INSERT INTO foreground_waiting_history VALUES (?,1,?,0,?,?)').run(event,originalPrice,stats.compressibleTokens!,
+      tail.compressibleTokenCalls!)
     return event
   }
   const sample=(raw=100,hidden=20)=>transaction(f.db,true,()=>{
     const id=activityId(a('block-measurement'))
     f.db.prepare('INSERT INTO block_measurements VALUES (?,1,?,NULL,?,NULL,NULL,?,0)').run(id,context,raw,hidden)
-    const changes=new WaitingChanges(f.db,id);changes.install(1,id,true);changes.save();return id
+    const changes=new WaitingChanges(f.db,id);changes.install(1,id);changes.save();return id
   })
   return {...f,price,evidence,sample,a}
 }
@@ -237,33 +237,11 @@ describe('complete raw, protection and seal source transactions',()=>{
     expect(f.db.prepare('SELECT pendingMeasurements FROM preparation_volume').get()!.pendingMeasurements).toBe(0n)
   })
 
-  it('calibrates a late original unprepared interval through every old price group, then exits without retaining old waiting',()=>{
-    const f=waitingFixture();f.evidence();f.evidence();const sample=f.sample()
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(80n)
-    expect(f.db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY activityId DESC LIMIT 1').get(f.price)!.unpreparedTokenCalls).toBe(160n)
-    const next=transaction(f.db,true,()=>adoptRoutePrice(f.db,{provider:'p',model:'m'},{fixedCost:1,tiers:[{tierOrdinal:0,lowerBoundTokens:0,hitPrice:0.2,missPrice:0.3,outputPrice:0.4}]}))
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens,unpreparedTokenCalls FROM foreground_waiting_history WHERE priceActivityId=?').get(next.priceActivityId)).toEqual({unpreparedWaitingTokens:80n,unpreparedTokenCalls:0n})
-    f.evidence(next.priceActivityId)
-    const exit=transaction(f.db,true,()=>{
-      const id=activityId(f.a('raw-event')),seq=Number(f.db.prepare('SELECT seq FROM raw_events ORDER BY seq DESC LIMIT 1').get()!.seq)+1
-      f.db.prepare("INSERT INTO raw_events VALUES (?,?,'user/message',?)").run(id,seq,'b'.repeat(64))
-      const changes=new WaitingChanges(f.db,id);changes.exit(1);changes.save();return id
-    })
-    expect(f.db.prepare('SELECT exitActivityId FROM economic_intervals WHERE measurementActivityId=?').get(sample)!.exitActivityId).toBe(BigInt(exit))
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(0n)
-    for(const price of [f.price,next.priceActivityId]) expect(f.db.prepare('SELECT unpreparedTokenCalls FROM foreground_waiting_history WHERE priceActivityId=? ORDER BY activityId DESC LIMIT 1').get(price)!.unpreparedTokenCalls).toBe(0n)
-    expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-  })
-
-  it('clamps only the unprepared interval weight and rejects token-times-calls overflow atomically',()=>{
-    const zero=waitingFixture();zero.evidence();zero.sample(10,20)
-    expect(zero.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(0n)
+  it('rejects installing a volume reading as a waiting member, even with past settlements',()=>{
     const f=waitingFixture();f.evidence();f.evidence()
     const before=f.db.prepare('SELECT COUNT(*) n FROM activities').get()!.n
-    expect(()=>f.sample(Number.MAX_SAFE_INTEGER,0)).toThrow('Domain integer overflow')
+    expect(()=>f.sample()).toThrow('no complete original sample')
     expect(f.db.prepare('SELECT COUNT(*) n FROM activities').get()!.n).toBe(before)
-    expect(f.db.prepare('SELECT unpreparedMeasurementActivityId FROM blocks WHERE number=1').get()!.unpreparedMeasurementActivityId).toBeNull()
     expect(f.db.prepare('SELECT COUNT(*) n FROM economic_intervals').get()!.n).toBe(0n)
-    expect(f.db.prepare('SELECT unpreparedWaitingTokens FROM session_statistics').get()!.unpreparedWaitingTokens).toBe(0n)
   })
 })

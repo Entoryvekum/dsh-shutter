@@ -62,3 +62,16 @@ export function readPayloads(
     }))
   })
 }
+
+/** Dictionary ownership is the enclosing source transaction; equality is checked on collision. */
+export function storePayload(database: DatabaseSync, value: unknown): string {
+  const content = canonicalJsonHash(value)
+  const old = database
+    .prepare('SELECT payloadJson FROM request_payloads WHERE payloadId=?')
+    .get(content.hash)
+  if (old === undefined)
+    database.prepare('INSERT INTO request_payloads VALUES (?,?)').run(content.hash, content.json)
+  else if (old.payloadJson !== content.json)
+    throw new Error('Immutable payload content-address collision')
+  return content.hash
+}
