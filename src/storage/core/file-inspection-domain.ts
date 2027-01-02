@@ -154,7 +154,7 @@ function currentSources(database: DatabaseSync, basis: ActivityBasis): void {
   }
 }
 
-/** Actual current-format category in one short read. It never installs schema, replays
+/** Classify one snapshot. Only a previous schema needs the extra integrity scan. It never installs schema, replays
  * history, repairs data, mutates a summary/statistic or certifies DSH/fork publication. */
 export function readSessionFileContentsInTransaction(
   database: DatabaseSync,
@@ -168,11 +168,12 @@ export function readSessionFileContentsInTransaction(
       .get() === undefined
   )
     return { kind: 'empty-sqlite' }
-  validateSessionSchema(database)
+  const schema = validateSessionSchema(database, true)
   const metadata = database
     .prepare('SELECT sessionId,meterSignature,parentSessionId FROM session_metadata LIMIT 2')
     .all()
   if (metadata.length === 0) {
+    if (schema === 'previous') throw new Error('Previous session schema lacks its identity')
     for (const table of SESSION_TABLE_NAMES)
       if (database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() !== undefined)
         throw new Error('Current format has business data without its complete initialization root')
@@ -202,6 +203,15 @@ export function readSessionFileContentsInTransaction(
   const enrollment = activityId(integer(enrollments[0]!.activityId))
   singleton(database, 'session_statistics')
   singleton(database, 'preparation_volume')
+  if (schema === 'previous') {
+    // Check the file and references without interpreting historical business state.
+    if (
+      database.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
+      database.prepare('PRAGMA foreign_key_check').get() !== undefined
+    )
+      throw new Error('Previous session database failed integrity checks')
+    return { kind: 'previous-schema' }
+  }
   validateInitialPriceGroups(database, enrollment)
   const last = database
     .prepare('SELECT activityId FROM activities ORDER BY activityId DESC LIMIT 1')

@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { maintenanceTask } from '../maintenance-context.ts'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.ts'
 import { readPreparationHints } from '../preparation-hints.ts'
 import { summaryRecords } from '../preparation-record-fixture.ts'
 
@@ -208,9 +208,7 @@ function maintenanceResponse(instruction, kind, settings) {
       ),
     })
   }
-  const targets = JSON.parse(
-    instruction.split('Targets (locate each block by its number and hash):\n')[1],
-  )
+  const targets = readDecisionTargets(instruction)
   return JSON.stringify({
     decisions: targets.map((target) => {
       const selected = settings.representation ?? 'next'

@@ -45,7 +45,7 @@ describe('ordered preparation diagnosis rules', () => {
     const result = diagnose([...records(1, [common, common]), ...records(2, [common, 'u'.repeat(1000)])])
     expect(result.action).toBe('accept')
   })
-  it('compares only the latest text for an entry after supplementation',()=>{
+  it('resolves repeated reduced records within one reply before comparing blocks',()=>{
     const shared='s'.repeat(1000),a=records(1,[shared]),b=records(2,[shared])
     expect(diagnose([...a,...b,records(1,['distinct'])[0]]).action).toBe('accept')
     expect(diagnose([...a,...b,records(1,['distinct'])[0],a[0]]).action).toBe('retry-batch')
@@ -57,7 +57,7 @@ describe('ordered preparation diagnosis rules', () => {
     expect(result.action).toBe('retry-batch')
     expect(result.diagnostics.some(issue => issue.action === 'supplement')).toBe(false)
   })
-  it('does not compare stale text when an explicit damaged replacement still needs repair', () => {
+  it('does not compare earlier text when the same reply ends with a damaged replacement', () => {
     const same = 's'.repeat(1000), a = records(1, [same]), b = records(2, [same])
     const corrupt = { kind: 'reduced', block: 2, entries: [{ source: '2.1', text: undefined }] }
     const result = diagnose([...a, ...b, corrupt])
@@ -84,4 +84,18 @@ describe('ordered preparation diagnosis rules', () => {
     expect(diagnose([...records(1, []), ...records(2, [])]).action).toBe('accept')
     expect(diagnosePreparationBatch(records(1, ['s'.repeat(2000), 's'.repeat(2000)]), targets.slice(0, 1), []).action).toBe('accept')
   })
+})
+
+it('compares the original partial text with later blocks even if the model rewrites it', () => {
+  const shared = 'a'.repeat(1000)
+  const first = diagnose([records(1, [shared])[0]])
+  const repair = diagnosePreparationBatch(
+    [...records(1, ['rewrite']), ...records(2, [shared])],
+    targets.slice(0, 2), [], first.recovered,
+  )
+  expect(repair.action).toBe('retry-batch')
+  expect(repair.diagnostics[0]?.code).toBe('cross-block-repetition')
+  const fresh = diagnose([...records(1, ['fresh']), ...records(2, [shared])])
+  expect(fresh.action).toBe('accept')
+  expect(fresh.blocks[0]?.reduced).toBe('fresh')
 })

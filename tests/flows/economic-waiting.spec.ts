@@ -8,7 +8,7 @@ import { requestedBlocks } from '../preparation-hints.js'
 import { decisionJsonChunks } from '../decision-json-fixture.js'
 import { expect, it } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { maintenanceTask } from '../maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.js'
 import { maintenanceInput, maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
 
 type Host = Awaited<ReturnType<typeof fixture>>
@@ -25,11 +25,7 @@ async function decision(f: Host, index: number) {
 // Keep the first block for a long time. The second is still worth shortening,
 // but it must now meet the threshold on its own.
 async function* choose(request: GenerateOptions): AsyncGenerator<StreamChunk> {
-  const targets = JSON.parse(
-    maintenanceTask(request)!.instruction.split(
-      'Targets (locate each block by its number and hash):\n',
-    )[1]!,
-  ) as { id: number; hash: string }[]
+  const targets = readDecisionTargets(maintenanceTask(request)!.instruction)
   const decisions = targets.map(({ id, hash }) => ({
     id,
     hash,
@@ -71,7 +67,7 @@ it.each([undefined, { upper: 0.3 }])('raises the precheck threshold after a refu
     const rejected = await decision(f, 0)
     expect(instructions).toHaveLength(1)
     expect(instructions[0]).toContain(JSON.stringify({ openBlock: 3, latestUserBlock: 3 }))
-    expect(JSON.parse(instructions[0]!.trimEnd().split('\n').at(-1)!)).toEqual([1,2].map(id =>
+    expect(readDecisionTargets(instructions[0]!)).toEqual([1,2].map(id =>
       ({id, hash: expect.any(String), representation:'raw', minimal:'Public memory.'})))
     const blocks = await f.blocks()
     const block = blocks[1]!

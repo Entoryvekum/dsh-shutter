@@ -1,4 +1,4 @@
-import { maintenanceTask } from '../maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.js'
 import { modelText } from '../maintenance-adversary.js'
 import { expect, it, vi } from 'vitest'
 import { ContextMeter, type MeterContext } from '../../src/measurement/context-meter.js'
@@ -497,9 +497,7 @@ it('reuses a declined downgrade for planning without applying it or changing its
     await f.generate('age '.repeat(33000))
     f.setHook(async (request, kind) => {
       if (kind !== 'decision') return
-      const targets = JSON.parse(
-        maintenanceTask(request)!.instruction.trimEnd().split('\n').at(-1)!,
-      ) as { id: number; hash: string }[]
+      const targets = readDecisionTargets(maintenanceTask(request)!.instruction)
       return modelText(
         JSON.stringify({
           decisions: targets.map(({ id, hash }) =>

@@ -3,8 +3,15 @@ interface Hint {
   source: string
   kind: string
   tool?: string
+  argument?: string
   start_excerpt?: string
   end_excerpt?: string
+}
+
+type CallGroup = {
+  kind: 'tool_call'
+  tool: string
+  arguments: [string, ...string[][]][]
 }
 
 /** Pure test reader of the current model-visible JSON hint list. */
@@ -20,10 +27,22 @@ export function readPreparationHints(instruction: string): {
       .split('The following JSON array lists the target blocks in processing order:\n\n')[1]!
       .split('\n')[0]!
       .replace(/^`|`$/g, ''),
-  ).map((target: { source_units: (Hint | [string, ...(string | string[])[]])[] }) => ({
+  ).map((target: { source_units: (Hint | CallGroup | [string, ...(string | string[])[]])[] }) => ({
     ...target,
     source_units: target.source_units.flatMap((group) => {
-      if (!Array.isArray(group)) return [group]
+      if (!Array.isArray(group)) {
+        if (!('arguments' in group)) return [group]
+        return group.arguments.flatMap(([argument, ...pieces]) =>
+          pieces.map(([source, start, end]) => ({
+            source: source!,
+            kind: group.kind,
+            tool: group.tool,
+            argument,
+            start_excerpt: start!,
+            end_excerpt: end ?? start!,
+          })),
+        )
+      }
       const [kind, ...parts] = group
       const tool = typeof parts[0] === 'string' ? parts[0] : undefined
       return parts.slice(tool === undefined ? 0 : 1).map((part) => {

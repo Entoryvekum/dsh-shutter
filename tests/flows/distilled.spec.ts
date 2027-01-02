@@ -14,7 +14,7 @@ import {
   maintenancePublicFixture as fixture,
   maintenanceReadDatabase,
 } from '../maintenance-public-fixture.js'
-import { maintenanceTask } from '../maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.js'
 import { modelText } from '../maintenance-adversary.js'
 import { executeTool } from '../tool-fixture.js'
 import { BlockPageSchema, CallDetailsSchema } from '../../src/ui/read-codecs.js'
@@ -38,7 +38,7 @@ const options = {
   },
 }
 function targets(request: GenerateOptions): Target[] {
-  return JSON.parse(maintenanceTask(request)!.instruction.trimEnd().split('\n').at(-1)!)
+  return readDecisionTargets(maintenanceTask(request)!.instruction)
 }
 async function force(f: Host) {
   f.ctx.shutter.requestRollover(f.agent.session)
@@ -170,6 +170,11 @@ it('measures each new lesson on the decision input, repairs only the missing tex
     expect(decision.authorizedBlockNumbers).toEqual([1, 2])
     expect(decision.receipts).toHaveLength(1)
     const original = requests[0]!
+    for (const { id, hash } of targets(original).slice(0, 2)) {
+      expect(maintenanceTask(original)!.instruction).toContain(
+        `${id} minimal ${hash} -> minimal(3–4), distilled(4, text), hidden\n`,
+      )
+    }
     expect(decision.plan!.inputTokens).toBe(await measured(original, [1, 2]))
     for (const number of [1, 2]) {
       expect(decision.choices[number - 1]!.distillation).toEqual({
@@ -237,8 +242,10 @@ it('measures each new lesson on the decision input, repairs only the missing tex
       await caller.dispose()
     }
     await f.generate(' apple'.repeat(24500))
+    const renewals: GenerateOptions[] = []
     f.setHook(async (request, kind) => {
       if (kind !== 'decision') return
+      renewals.push(request)
       return modelText(
         JSON.stringify({
           decisions: targets(request).map((t) =>
@@ -249,6 +256,10 @@ it('measures each new lesson on the decision input, repairs only the missing tex
     })
     await force(f)
     const [hidden, renewed] = await f.blocks()
+    expect(renewals).toHaveLength(1)
+    expect(maintenanceTask(renewals[0]!)!.instruction).toContain(
+      `2 distilled ${renewed!.hash.slice(0, 8)} -> distilled(4), hidden\n`,
+    )
     expect(hidden!.representation).toBe('hidden')
     expect(renewed).toMatchObject({ representation: 'distilled', rating: { retentionLevel: 4 } })
     expect(renewed!.rating!.activityId).toBeGreaterThan(page.blocks[1]!.rating!.activityId)

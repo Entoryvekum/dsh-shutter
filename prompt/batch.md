@@ -43,6 +43,7 @@ Use the exact ID from the index, including the block number.
 
 - Text, historical reasoning, and tool returns are grouped by kind. A tool return also names the tool. Each unit appears as ["ID","start","end"] with up to eight tokens from each end, or ["ID","short content"] for a short unit.
 - A tool call gives its ID in source, its tool name, and excerpts from the preceding text and the arguments. The preceding text helps locate the call and belongs to a different unit.
+- For a tool call with long arguments, arguments groups the units by parameter name. Each group begins with the name, followed by the same ["ID","start","end"] or ["ID","short content"] rows used for text. All groups belong to one call. Read each row in the original argument and use its ID for the corresponding entry. Include the purpose and any unlisted short arguments with the first entry.
 
 Use both ends to locate the complete passage in the original history. Read everything between them. A passage may start or end in the middle of a sentence, proof, or code listing.
 
@@ -57,13 +58,27 @@ Keep each fact, step, and result with the unit that supplies it.
 ## Rewriting
 Start fresh at each block.
 Preserve all distinct substantive information, even when the original can be retrieved later.
-Give more space to details whose loss could change what the main branch does, what it concludes, or how it checks its work.
+For each detail, ask what the main branch would lose if you left it out. Judge its contribution in light of what earlier entries in this block already preserve.
 A short instruction may need several paragraphs. A long search result may need only a sentence.
-Apply the priorities below to individual details, even within a single unit. Keep the entries in source order.
+
+### How much detail to keep
+
+Apply these priorities to individual details. A single unit can contain several priorities, regardless of who wrote it or where it appears.
+Use them only to decide how much to write in reduced. Keep entries in source order, leave the priority labels out of the response, and assess retention separately.
+
+- **P0. Essential for correctness.** Losing this detail could change the task, violate a constraint, or leave the main branch working from a false premise. Preserve the full meaning and exact terms of requirements, governing rules, agreed decisions, decisive results, and corrections. Keep their scope, conditions, exceptions, and status explicit.
+- **P1. Critical for future work.** Losing this detail would force substantial rework or make a mistake likely. Preserve enough of the reasoning, key code, proof steps, verification results, and lessons learned for the main branch to check and build on prior work without reconstructing missing steps.
+- **P2. Useful for understanding or retrieval.** The main branch can proceed without the full detail. Summarize supporting evidence, auxiliary work, and explored alternatives by what they establish, why they matter, and where to find the details.
+- **P3. Routine or already covered.** Give a routine action or an intermediate state a brief mention if it adds information. If the unit adds nothing, keep its ID and leave the text empty.
+
+Repetition alone never lowers a detail's priority. When a new task restates a requirement, its application to that task is a new fact. Preserve the requirement in full with that task, including its conditions and exceptions. Check any values that vary between tasks against the current request.
+
+A suggestion to try a different threshold may need only a few words. An instruction in the same message to leave the threshold unchanged until testing is complete must survive in full.
+A single line in a long diagnostic log may overturn the working explanation. Preserve that line and what it establishes, even if the rest of the log repeats earlier output.
 
 ### What to preserve
 
-#### 1. What must carry forward
+#### What must carry forward
 Preserve the overall goal, the current task, and how it contributes to that goal. Keep the expected deliverables and criteria for completion, including any changes in scope or priorities.
 
 Record progress toward each goal. Distinguish completed work from work still in progress, and state which results have been verified, which checks failed, and which are still pending.
@@ -81,12 +96,12 @@ For example, if a theorem must have a particular signature, include the declarat
 Preserve lessons the main branch can reuse. Record when a method worked or failed, what revealed the difference, and any remedy that was verified.
 Distinguish documented rules from lessons drawn from experience. A single failed attempt does not establish that a method always fails.
 
-#### 2. Key decisions and their rationale
+#### Key decisions and their rationale
 Preserve decisions, the reasons behind them, and the alternatives and tradeoffs that mattered. Explain what led to a change of approach.
 Distinguish proposals from agreed decisions and record which changes were actually made.
 Preserve a decisive detail in full even if it appears only once in a long tool return.
 
-#### 3. How the results were obtained
+#### How the results were obtained
 When the work depends on reconstructing an argument or procedure, give each step enough space to follow it without guessing.
 Keep observations, examples, counterexamples, and independent checks with what each supports or rules out. Pair each case, input, or configuration with its own outcome.
 
@@ -108,7 +123,7 @@ Preserve definitions, notation, assumptions, and the steps of an argument or der
 When a result depends on earlier lemmas, keep their names, the hypotheses needed to apply them, and how their conclusions enter the argument.
 For example, in a formal proof, retain the exact declarations needed for reuse, the proof structure, and the key tactics or proof terms that discharge each goal. Identify any goals still open and the hypotheses available there.
 
-#### 4. Supporting detail
+#### Supporting detail
 Record routine operations and background evidence concisely. Keep concrete values, units, identifiers, paths, commands, arguments, and diagnostics tied to the facts they establish.
 Within each unit, group similar results by what they show. For a broad search, give its scope, any truncation, and the relevant matches with their locations. Summarize the remaining matches together when their individual names add no substantive distinction.
 If the task is to enumerate every affected file, each path is part of the deliverable and must be retained.

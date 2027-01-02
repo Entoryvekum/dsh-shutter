@@ -5,6 +5,7 @@ import { readPreparationHints } from '../preparation-hints.js'
 import {
   maintenancePublicFixture as fixture,
   maintenanceInput,
+  maintenanceReadDatabase,
 } from '../maintenance-public-fixture.js'
 import { lifecycleFixture, lifecyclePrefix } from '../lifecycle-fixture.js'
 import { executeTool, defineContentToolFixture } from '../tool-fixture.js'
@@ -67,7 +68,7 @@ it('automatic compression survives restart and lookup recovers the original with
   }
 })
 
-it('locates each paragraph group of a long tool result in the real summary request', async () => {
+it('locates long arguments and each result paragraph in the real summary without replaying the tool', async () => {
   const f = await fixture()
   const name = 'read_report'
   // Each paragraph fits one unit, two never fit. Vary both
@@ -82,12 +83,19 @@ it('locates each paragraph group of a long tool result in the real summary reque
     return [`Paragraph ${i}`, ...lines].join('\n')
   })
   const text = paragraphs.join('\n\n')
+  const draft = paragraphs.slice(0, 4).map((p) => p.replace('Paragraph', 'Draft'))
+  const args = { path: 'report.txt', content: draft.join('\n\n') }
+  const executions: unknown[] = []
   const unregister = f.ctx.tools.register(
     defineContentToolFixture({
       name,
       description: 'Read report',
-      parameters: {},
-      async execute() {
+      parameters: {
+        path: { type: 'string', required: true },
+        content: { type: 'string', required: true },
+      },
+      async execute(input) {
+        executions.push(input)
         return [{ type: 'text', text }]
       },
     }),
@@ -101,7 +109,12 @@ it('locates each paragraph group of a long tool result in the real summary reque
         yield {
           type: 'block-end',
           index: 0,
-          block: { type: 'tool-call', id: ToolCallId('report'), name, arguments: '{}' },
+          block: {
+            type: 'tool-call',
+            id: ToolCallId('report'),
+            name,
+            arguments: JSON.stringify(args),
+          },
         }
         yield { type: 'finish', reason: { kind: 'tool-calls' } }
       })()
@@ -120,11 +133,21 @@ it('locates each paragraph group of a long tool result in the real summary reque
           p.type === 'text' && p.text.includes('The following JSON array lists the target blocks'),
       )
     if (instruction?.type !== 'text') throw new Error('Missing summary targets')
-    const parts = readPreparationHints(instruction.text)
-      .flatMap((t) => t.source_units)
-      .filter((u) => u.kind === 'tool_return' && u.tool === name)
+    const units = readPreparationHints(instruction.text).flatMap((t) => t.source_units)
+    const call = units.filter((u) => u.kind === 'tool_call' && u.tool === name)
+    expect(call).toHaveLength(draft.length)
+    for (const [i, part] of call.entries()) {
+      expect(part.argument).toBe('content')
+      expect(part.start_excerpt).toContain('Draft ' + i)
+      expect(draft[i]!.startsWith(part.start_excerpt!)).toBe(true)
+      expect(draft[i]!.endsWith(part.end_excerpt!)).toBe(true)
+    }
+    const parts = units.filter((u) => u.kind === 'tool_return' && u.tool === name)
     expect(parts).toHaveLength(paragraphs.length)
     const [block, start] = parts[0]!.source.split('.').map(Number)
+    expect(call.map((u) => u.source)).toEqual(
+      draft.map((_, i) => block + '.' + (start! - draft.length + i)),
+    )
     expect(parts.map((u) => u.source)).toEqual(parts.map((_, i) => block + '.' + (start! + i)))
     for (const [i, part] of parts.entries()) {
       expect(part.start_excerpt).toContain(`Paragraph ${i}`)
@@ -138,6 +161,21 @@ it('locates each paragraph group of a long tool result in the real summary reque
     await f.settleForeground(f.agent)
     expect(f.trace.at(-1)).toBe('foreground')
     expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain(followup)
+    expect(executions).toEqual([args])
+    const db = await maintenanceReadDatabase(f)
+    try {
+      const row = db
+        .prepare(
+          'SELECT payloadJson FROM summary_results JOIN request_payloads ON payloadId=auditPayloadId WHERE blockNumber=?',
+        )
+        .get(block!)
+      const audit = JSON.parse(String(row?.payloadJson))
+      expect(audit[0].entries.map((entry: { source: string }) => entry.source)).toEqual(
+        units.filter((u) => u.source.startsWith(block + '.')).map((u) => u.source),
+      )
+    } finally {
+      db.close()
+    }
   } finally {
     unregister()
     await f.dispose()

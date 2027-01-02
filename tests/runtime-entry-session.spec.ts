@@ -1,3 +1,4 @@
+import { readDecisionTargets } from './maintenance-context.js'
 import { fixtureDirectory } from './fixture-directory.js'
 import { nativeArtifacts } from './fixtures/native-artifacts.mjs'
 import { join } from 'node:path'
@@ -1015,10 +1016,10 @@ describe('actual Runtime M2 preparation entry', () => {
       const instruction = texts.findLast(text => text.includes('Targets (locate each block by its number and hash):\n'))
       if (instruction === undefined) throw new Error('Actual decision request lost its target grammar')
       decisions++
-      const targets: { id: number; hash: string; representation: 'raw' | 'reduced' | 'minimal' }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
+      const targets = readDecisionTargets(instruction)
       return decisionJsonChunks(targets.map(target => ({ id: target.id, hash: target.hash,
         representation: target.representation === 'raw' ? 'reduced' as const : target.representation === 'reduced' ? 'minimal' as const : 'hidden' as const,
-        ...(target.representation === 'minimal' ? {} : { rating: { retentionLevel: target.representation === 'raw' ? 2 as const : 3 as const } }) })),
+        ...(target.representation === 'minimal' || target.representation === 'distilled' ? {} : { rating: { retentionLevel: target.representation === 'raw' ? 2 as const : 3 as const } }) })),
       { inputTokens: 19, outputTokens: 13 })
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-automatic-decision'), agentOptions: route })
@@ -1073,7 +1074,7 @@ describe('actual Runtime M2 preparation entry', () => {
       if (instruction === undefined) throw new Error('Real foreground retry lost its decision targets')
       if (++decisions <= failures) throw new LlmError('Actual foreground decision AUTH', 'AUTH')
       retryEntered.resolve(); await retryPermit.promise
-      const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
+      const targets = readDecisionTargets(instruction)
       return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
     })
@@ -1177,7 +1178,7 @@ describe('actual Runtime M2 preparation entry', () => {
       }
       const instruction = texts.findLast(text => text.includes('Targets (locate each block by its number and hash):\n'))
       if (instruction === undefined) throw new Error('Unhandled actual Decision lost its targets')
-      const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
+      const targets = readDecisionTargets(instruction)
       return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })))
     })
     const handle = await f.ctx.agents.create({ sessionId: SessionId('actual-m2-retired-unhandled-error'), agentOptions: route })
@@ -1591,7 +1592,7 @@ describe('actual Runtime M2 preparation entry', () => {
       // Stabilize the real reference set before final Decision evidence is measured.
       // Holding the later UI answer still puts actual silence after authorization.
       await errorEntered.promise
-      const targets: { id: number; hash: string }[] = JSON.parse(instruction.split('Targets (locate each block by its number and hash):\n')[1]!)
+      const targets = readDecisionTargets(instruction)
       return decisionJsonChunks(targets.map(({id,hash}) => ({ id,hash, representation: 'reduced' as const, rating: { retentionLevel: 2 as const } })),
         { inputTokens: 19, outputTokens: 13 })
     }, { upper: 100 })

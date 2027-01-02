@@ -1,3 +1,4 @@
+import { readDecisionTargets } from './maintenance-context.js'
 import { describe, expect, it, vi } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { maintenancePublicFixture as fixture } from './maintenance-public-fixture.js'
@@ -51,7 +52,7 @@ describe('economic sources through actual public SQL readers and requests', () =
         const prompt = request.messages.flatMap(message => message.content)
           .find(part => part.type === 'text' && part.text.includes('Targets (locate each block by its number and hash):\n'))
         if (prompt?.type !== 'text') throw new Error('Missing actual decision target list')
-        const targets = JSON.parse(prompt.text.split('Targets (locate each block by its number and hash):\n')[1]!) as {id:number;hash:string}[]
+        const targets = readDecisionTargets(prompt.text)
         return (async function* () {
           yield {type:'block-end' as const,index:0,block:{type:'text' as const,text:JSON.stringify({decisions:targets.map(target=>({ id:target.id,hash:target.hash,
             representation:target.id===2?'raw':'reduced',rating:{retentionLevel:target.id===2?1:2}}))})}}

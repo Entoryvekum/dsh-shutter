@@ -149,9 +149,10 @@ export async function fixture(t, { routeMux, priced, contextWindow, pressureToke
     events,
     requests,
     expectRequestFailure: (...args) => observations.at(-1).expectRequestFailure(...args),
-    async restart() {
+    async restart(whileStopped) {
       await context.close()
       await server.stop()
+      await whileStopped?.(database)
       return open()
     },
     async configure(settings) {

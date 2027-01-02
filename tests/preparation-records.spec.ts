@@ -251,3 +251,44 @@ describe('damaged reduced entry boundaries', () => {
     expect(result.contents[0]?.entries).toEqual([{ source: '', text: 'after' }, entries[2]])
   })
 })
+
+describe('repairs across separate replies', () => {
+  it('fills only unreadable occurrences and keeps empty entries, minimal and L0', () => {
+    const first = validate({
+      ...reduced, entries: [
+        { source: '7.1', text: '' }, { source: '7.2', text: 'first' },
+        { source: '7.2', text: null }, { source: '7.3', text: null },
+      ],
+    }, minimal, rating)
+    const second = validatePreparationRecords([{
+      ...reduced, entries: [
+        { source: '7.1', text: 'changed' }, { source: '7.2', text: 'second' },
+        { source: '7.4', text: 'not requested' },
+      ],
+    }, { ...minimal, text: 'changed' }, { ...rating, retentionLevel: 4 }], [target], new Set(), first.contents)
+    expect(second.issues).toMatchObject([{ source: '7.3' }])
+    expect(second.diagnostics.length).toBeGreaterThan(0)
+    const last = validatePreparationRecords([{
+      ...reduced, entries: [{ source: '7.2', text: null }, { source: '7.3', text: 'third' }],
+    }], [target], new Set(), second.contents)
+    expect(last.blocks[0]).toMatchObject({
+      reduced: 'first\n\nsecond\n\nthird', minimal: 'memory', rating: { retentionLevel: 0 },
+    })
+    expect(last.blocks[0]!.audit[0].entries[0]).toEqual({source: '7.1', text: ''})
+    expect(first.contents[0]!.entries).toHaveLength(2)
+  })
+
+  it('does not count replays as a repair of an entry truncated before its ID', () => {
+    const first = validate({ ...reduced, entries: [{ source: '7.1', text: 'kept' }, {}] }, minimal, rating)
+    const replay = validatePreparationRecords([
+      { ...reduced, entries: [{ source: '7.1', text: 'rewrite' }] },
+      { ...minimal, text: null }, { ...rating, retentionLevel: -1 },
+    ], [target], new Set(), first.contents)
+    expect(replay.issues).toMatchObject([{ source: '' }])
+    expect(replay.contents).toEqual(first.contents)
+    const last = validatePreparationRecords([
+      { ...reduced, entries: [{ source: '7.2', text: 'fixed' }] },
+    ], [target], new Set(), replay.contents)
+    expect(last.blocks[0]!.reduced).toBe('kept\n\nfixed')
+  })
+})

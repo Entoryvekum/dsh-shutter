@@ -48,6 +48,7 @@ it('requires an explicit release target but allows ordinary checkouts without a 
   save('docs/current/design.md')
   const root = commit()
   save('prompt/system.md')
+  save('tests/fixtures/previous-schema.json')
   const next = commit(root)
   save('docs/current/status.md')
   expect(check().stdout).toContain('Checked 2 public commit(s) through ' + next)
@@ -59,6 +60,7 @@ it.each([
   'prompt/local.md',
   'data/log/run.md',
   'tests/.env',
+  'tests/fixtures/previous-schema-local.json',
   'dist/index.js',
   'unexpected.txt',
 ])('rejects %s even when deleted before release', (path) => {

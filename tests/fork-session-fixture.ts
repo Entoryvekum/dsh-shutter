@@ -12,7 +12,7 @@ import type { RuntimePrices } from '../src/runtime/runtime-prices.js'
 import { readStorageRoot, sessionPaths } from '../src/storage/core/paths.js'
 import { readShutterReplacement } from '../src/source/replacement-carrier.js'
 import { createStartupTestContext } from './startup-context.js'
-import { maintenanceKind } from './maintenance-context.js'
+import { type DecisionTarget, maintenanceKind, readDecisionTargets } from './maintenance-context.js'
 import { readPreparationHints } from './preparation-hints.js'
 import { summaryRecords } from './preparation-record-fixture.js'
 import { readCommittedView } from './runtime-read-change-fixture.js'
@@ -20,7 +20,6 @@ import { decisionJsonChunks } from './decision-json-fixture.js'
 
 export const forkRoute = { provider: 'fork-public', model: 'fixed' }
 export const forkInput = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
-interface Target { readonly id: number; readonly hash: string; readonly representation: 'raw' | 'reduced' | 'minimal' }
 
 /** A real lower provider. Only its output is controlled; Runtime owns task selection,
  * Native witnesses, durable d/m/a, receipts, accounting and all actual IO lifetimes. */
@@ -31,8 +30,8 @@ export class ForkSessionAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   readonly maintenanceRequests: GenerateOptions[] = []
   hook: ((request: GenerateOptions) => Promise<readonly StreamChunk[] | undefined>) | undefined
-  choose: (target: Target) => { representation: 'raw' | 'reduced' | 'minimal' | 'hidden'; retentionLevel: 1 | 2 | 3 | 4 } = target => ({
-    representation: ({ raw: 'reduced', reduced: 'minimal', minimal: 'hidden' } as const)[target.representation], retentionLevel: target.representation === 'reduced' ? 3 : 2,
+  choose: (target: DecisionTarget) => { representation: 'raw' | 'reduced' | 'minimal' | 'hidden'; retentionLevel: 1 | 2 | 3 | 4 } = target => ({
+    representation: ({ raw: 'reduced', reduced: 'minimal', minimal: 'hidden', distilled: 'hidden' } as const)[target.representation], retentionLevel: target.representation === 'reduced' ? 3 : 2,
   })
   private decisions = 0
   async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -54,7 +53,7 @@ export class ForkSessionAdapter extends LlmAdapter {
         && message.content.some(part => part.type === 'text' && part.text.includes('Targets (locate each block by its number and hash):\n')))
       if (instruction === undefined) throw new Error('Real fork Decision lost its actual target list')
       const text = instruction.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
-      const targets = JSON.parse(text.split('Targets (locate each block by its number and hash):\n')[1]!) as readonly Target[]
+      const targets = readDecisionTargets(text)
       this.decisions++
       yield* decisionJsonChunks(targets.map(target => {
         const choice = this.choose(target)

@@ -91,6 +91,7 @@ export function diagnosePreparationBatch(
   records: readonly unknown[],
   targets: readonly PreparationRecordTarget[],
   accepted: readonly Pick<ValidatedPreparation, 'number' | 'audit'>[],
+  previous: ReturnType<typeof validatePreparationRecords>['contents'] = [],
 ): {
   readonly action: 'retry-batch' | 'supplement' | 'accept'
   readonly blocks: readonly ValidatedPreparation[]
@@ -103,6 +104,7 @@ export function diagnosePreparationBatch(
     records,
     targets,
     new Set(accepted.map((block) => block.number)),
+    previous,
   )
   const contents: PreparationContent[] = accepted.map((block) => {
     const target = targets.find((target) => target.number === block.number)

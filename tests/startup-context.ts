@@ -1,5 +1,5 @@
 import { nativeArtifacts } from './fixtures/native-artifacts.mjs'
-import { maintenanceTask } from './maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from './maintenance-context.js'
 import { readPreparationHints } from './preparation-hints.js'
 import { summaryRecords } from './preparation-record-fixture.js'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -49,11 +49,9 @@ export class StartupTestAdapter extends LlmAdapter {
         yield { type: 'finish', reason: { kind: 'stop' } }
         return
       }
-      const decisions = JSON.parse(
-        instruction.split('Targets (locate each block by its number and hash):\n')[1]!,
-      ).map(
-        (target: { id: number; hash: string; representation: 'raw' | 'reduced' | 'minimal' }) => {
-          const representation = { raw: 'reduced', reduced: 'minimal', minimal: 'hidden' }[
+      const decisions = readDecisionTargets(instruction).map(
+        (target) => {
+          const representation = { raw: 'reduced', reduced: 'minimal', minimal: 'hidden', distilled: 'hidden' }[
             target.representation
           ]
           return {

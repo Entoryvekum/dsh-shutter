@@ -254,7 +254,13 @@ export function openSessionInitializationRead(
 }
 
 type InitializationInput = Parameters<typeof initializeSessionStorage>[1]
-type InitializationResult = Awaited<ReturnType<typeof initializeSessionStorage>>
+export interface InitializedStorage {
+  readonly binding: Binding<SessionStore>
+  readonly acceptedRawEnd: RawCut
+  readonly unchangedSource: SessionFileSource | null
+}
+
+type InitializationResult = InitializedStorage | 'previous-schema' | undefined
 type InitializationContext = Readonly<ReturnType<typeof prepareInitializationContext>>
 
 /** Only the original operation's two real resources. Owner transfer clears guard once;
@@ -367,14 +373,7 @@ export function initializeSessionStorage(
   entry: SessionSourceEntry,
   signal?: AbortSignal,
   seed?: SubagentSeed,
-): Promise<
-  | {
-      readonly binding: Binding<SessionStore>
-      readonly acceptedRawEnd: RawCut
-      readonly unchangedSource: SessionFileSource | null
-    }
-  | undefined
-> {
+): Promise<InitializationResult> {
   const context = prepareInitializationContext(agent, input, read, entry, signal, seed)
   let actual: Promise<InitializationResult>
   // Scope exit joins only the internal resource body. The outer Promise separately
@@ -589,6 +588,13 @@ async function createInitializationOwner(
   const heldGuard = ownership.guard
   const classified = await classifyInitializationTarget(context, ownership, paths)
   current()
+  if (classified.kind === 'previous-schema') {
+    // Only a reopen may proceed without management. Leave the guard with the
+    // initialization scope for release, never transfer it to an Owner or a writer.
+    if (fresh !== null || !probe.hasShutterEvidence)
+      throw new Error('Previous database has no matching managed history')
+    return 'previous-schema'
+  }
   if (classified.kind !== 'target' && fresh === null && !fork) {
     if (probe.hasShutterEvidence) throw new Error('Managed Session has no initialized target')
     return
@@ -670,7 +676,7 @@ function settleInitializationScope(
       } catch (cleanup) {
         // The outer result has not delivered this exact Binding. Retire only this
         // operation's claim before exposing B; the guard still belongs to its Owner.
-        if (value !== undefined) {
+        if (value !== undefined && value !== 'previous-schema') {
           let closure: StoreClosure
           try {
             closure = await value.binding.drain()

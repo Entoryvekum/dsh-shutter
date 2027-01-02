@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { ACTIVITY_KINDS } from '../primitives.js'
 import { BUSINESS_SCHEMA_DEFINITIONS } from './schema-business.js'
@@ -230,8 +231,19 @@ export const SESSION_READS = Object.freeze({
     'SELECT * FROM foreground_history_measurements ORDER BY dependsOnActivityId DESC,activityId DESC LIMIT 1',
 })
 
-/** Pure, bounded schema inspection. No repair, migration, data scan or readiness publication occurs here. */
-export function validateSessionSchema(database: DatabaseSync): void {
+// SHA-256 of the ordered sqlite_schema rows below, from the original DDL. Match the
+// whole definition, never a missing column or a version claim. No old SQL is executed.
+const previousSchemas = new Set([
+  '61eb977a0f1d88e41ba1fb6993ec74753c1c7b66a3d7798765cb798932aee684', // 0.1.0
+  '52682c32602f553b6b65d2977a7a5fcba20807d8c40f665d9b7c7ae2003433bd', // 0.1.1
+  '4929cdd13cf90c0c3bac3996fd6e37ae23ccd8992f6d2f226a90bad99723b653', // before distilled
+])
+
+/** Pure schema inspection. Only file classification may identify an incompatible database. */
+export function validateSessionSchema(
+  database: DatabaseSync,
+  identifyPrevious = false,
+): 'current' | 'previous' {
   const actual = database
     .prepare(
       "SELECT type, name, sql FROM sqlite_schema WHERE substr(name, 1, 7) != 'sqlite_' ORDER BY name",
@@ -240,16 +252,17 @@ export function validateSessionSchema(database: DatabaseSync): void {
   const expected = [...definitions].sort((left, right) =>
     left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
   )
-  if (actual.length !== expected.length) throw new Error('Incomplete or foreign session schema')
-  for (let index = 0; index < expected.length; index++) {
-    const row = actual[index]!
-    const definition = expected[index]!
-    if (
-      row.type !== definition.type ||
-      row.name !== definition.name ||
-      row.sql !== definition.sql
-    ) {
-      throw new Error('Incomplete or foreign session schema: ' + definition.name)
-    }
-  }
+  const mismatch = expected.find((definition, index) => {
+    const row = actual[index]
+    return (
+      row?.type !== definition.type || row.name !== definition.name || row.sql !== definition.sql
+    )
+  })
+  if (actual.length === expected.length && !mismatch) return 'current'
+  if (
+    identifyPrevious &&
+    previousSchemas.has(createHash('sha256').update(JSON.stringify(actual)).digest('hex'))
+  )
+    return 'previous'
+  throw new Error('Incomplete or foreign session schema' + (mismatch ? ': ' + mismatch.name : ''))
 }

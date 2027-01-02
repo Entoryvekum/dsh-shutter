@@ -13,15 +13,19 @@ function splitOnce(text, marker) {
   return parts
 }
 
-const [beforeTargets, decisionSuffix] = splitOnce(
+const [beforeTargets, afterTargets] = splitOnce(
   await authored('decision'),
   '${JSON.stringify(targets.map(target => ({ id: target.number, hash: target.hash.slice(0, 8), representation: target.representation, minimal: target.minimal })))}',
 )
 const [decisionPrefix, decisionMiddle] = splitOnce(beforeTargets, '${JSON.stringify(positions)}')
+const [beforeCount, afterCount] = splitOnce(afterTargets, '${count}')
+const [beforeRows, decisionSuffix] = splitOnce(afterCount, '${rows}')
 const constants = {
   shutterSystemPrompt: await authored('system'),
   decisionPrefix,
   decisionMiddle,
+  decisionBeforeCount: beforeCount,
+  decisionBeforeRows: beforeRows,
   decisionSuffix,
   preparationTemplate: await authored('batch'),
 }

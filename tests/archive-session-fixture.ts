@@ -41,7 +41,10 @@ export async function archiveSessionFixture(name: string, options: Parameters<ty
       const choose = f.adapter.choose
       // An actual complete all-renewal D keeps prepared blocks raw; this replaces the
       // retired private startPreparation admission without a fixture publication bypass.
-      f.adapter.choose = target => ({ representation: target.representation, retentionLevel: 1 })
+      f.adapter.choose = target => {
+        expect(target.representation).toBe('raw')
+        return { representation: 'raw', retentionLevel: 1 }
+      }
       try { f.ctx.shutter.requestRollover(f.agent.session); await f.generate('Prepare the actual archive while retaining its original representation.') }
       finally { f.adapter.choose = choose }
       const first = (await f.blocks()).slice(0, 2)

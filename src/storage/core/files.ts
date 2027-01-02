@@ -50,6 +50,7 @@ export type SessionFileClassification =
   | { readonly kind: 'absent' }
   | { readonly kind: 'empty-file' | 'empty-sqlite' | 'current-empty'; readonly role: 'database' }
   | { readonly kind: 'target'; readonly source: SessionFileSource }
+  | { readonly kind: 'previous-schema'; readonly role: 'database' }
   | {
       readonly kind: 'needs-recovery'
       readonly role: SessionFileRole

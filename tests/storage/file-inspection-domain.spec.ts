@@ -1,11 +1,36 @@
 import { describe,expect,it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { readSessionFileContents } from '../../src/storage/core/file-inspection-domain.js'
-import { SESSION_SCHEMA_SQL } from '../../src/storage/core/schema.js'
+import { previousSchema } from '../fixtures/previous-schema.js'
+import { SESSION_SCHEMA_SQL, validateSessionSchema } from '../../src/storage/core/schema.js'
 import { accountingFixture } from './accounting-fixture.js'
 
 const read=(db:DatabaseSync)=>readSessionFileContents(db,{sessionId:'accounting',meterSignature:'meter'})
 describe('current-format inspection without full historical certification',()=>{
+  it.each(['0.1.0','0.1.1','before-distilled'] as const)('identifies only the complete %s schema, never as a writable target',version=>{
+    const {db}=accountingFixture()
+    try {
+      previousSchema(db,version)
+      expect(read(db)).toEqual({kind:'previous-schema'})
+      expect(()=>validateSessionSchema(db)).toThrow('schema')
+      expect(()=>readSessionFileContents(db,{sessionId:'other',meterSignature:'meter'})).toThrow('identity')
+      expect(()=>readSessionFileContents(db,{sessionId:'accounting',meterSignature:'other'})).toThrow('signature')
+      db.exec('DROP INDEX blocks_archived')
+      expect(()=>read(db)).toThrow('schema')
+    } finally {db.close()}
+  })
+  it('refuses a previous database without an enrollment or with dangling references',()=>{
+    const {db}=accountingFixture()
+    try {
+      previousSchema(db,'0.1.1')
+      db.exec('PRAGMA foreign_keys=OFF; DELETE FROM routes')
+      expect(()=>read(db)).toThrow('integrity')
+      db.exec('DELETE FROM session_statistics')
+      expect(()=>read(db)).toThrow('session_statistics')
+      db.exec('DELETE FROM enrollments')
+      expect(()=>read(db)).toThrow('enrollment')
+    } finally {db.close()}
+  })
   it('separates empty SQLite, complete empty format, foreign format and incomplete resource roots',()=>{
     const db=new DatabaseSync(':memory:',{readBigInts:true})
     try {

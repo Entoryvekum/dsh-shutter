@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { waitForExecution } from '../../src/runtime/execution.js'
 import { maintenancePublicFixture as fixture } from '../maintenance-public-fixture.js'
 import { duplicateCalls, modelText, summaryPart } from '../maintenance-adversary.js'
-import { maintenanceTask } from '../maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.js'
 
 it('keeps the summary model through a repair and uses the new selection on the next turn', async () => {
   const f = await fixture()
@@ -238,7 +238,10 @@ it('repairs only illegal transitions and ratings and persists the corrected leve
     }))
     for (const request of requests) {
       const instruction = maintenanceTask(request)!.instruction
-      expect(JSON.parse(instruction.trimEnd().split('\n').at(-1)!)).toEqual(targets)
+      expect(readDecisionTargets(instruction)).toEqual(targets)
+      expect(instruction.split('Block  Current  Hash  Allowed choices\n').at(-1)!.trimEnd().split('\n')).toEqual(
+        targets.map(({ id, hash }) => `${id} raw ${hash} -> raw(1–4), reduced(2–4)`),
+      )
     }
     const feedback = requests[1]!.messages
       .flatMap((message) =>
@@ -284,9 +287,7 @@ it('repairs only illegal transitions and ratings and persists the corrected leve
     f.setHook(async (request, kind) => {
       if (kind !== 'decision') return
       later.push(request)
-      const targets = JSON.parse(
-        maintenanceTask(request)!.instruction.trimEnd().split('\n').at(-1)!,
-      ) as { id: number; hash: string }[]
+      const targets = readDecisionTargets(maintenanceTask(request)!.instruction)
       const decisions =
         later.length === 1
           ? [
@@ -309,6 +310,11 @@ it('repairs only illegal transitions and ratings and persists the corrected leve
     await f.generate('review the reduced blocks')
     await f.settleForeground(f.agent)
     expect(later).toHaveLength(2)
+    for (const id of [2, 3, 4]) {
+      expect(maintenanceTask(later[0]!)!.instruction).toContain(
+        `${id} reduced ${blocks[id - 1]!.hash.slice(0, 8)} -> reduced(2–4), minimal(3–4), hidden\n`,
+      )
+    }
     const followup = later[1]!.messages
       .flatMap((message) =>
         message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
@@ -348,6 +354,8 @@ it('uses JSON under the official PTC executor and never runs a proposed program'
     const expected = readFileSync(new URL('../../prompt/decision.md', import.meta.url), 'utf8')
       .replaceAll('\r\n', '\n')
       .replace('${JSON.stringify(positions)}', JSON.stringify({ openBlock: 2, latestUserBlock: 2 }))
+      .replace('${count}', '1')
+      .replace('${rows}', `1 raw ${targets[0]!.hash} -> raw(1–4), reduced(2–4)`)
       .replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(targets))
     const requests: GenerateOptions[] = []
     f.setHook(async (request, kind) => {
@@ -539,7 +547,7 @@ it('retains new material across two truncations and repairs one empty decision w
 })
 
 it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
-  'fails the incomplete task after eight replies and continues the conversation: %s',
+  'stops on a truncated rewrite without progress or at eight replies, then continues: %s',
   async (scenario) => {
     const f = await fixture()
     const decision = scenario === 'empty decision'
@@ -563,7 +571,8 @@ it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
       f.ctx.shutter.requestRollover(f.agent.session)
       await f.generate('wait for the final attempt')
       await f.settleForeground(f.agent)
-      expect(attempts).toHaveLength(8)
+      const truncated = scenario === 'alternating truncation'
+      expect(attempts).toHaveLength(truncated ? 2 : 8)
       const [task] = decision ? await f.decisions() : await f.summaries()
       expect(failures).toMatchObject([
         {
@@ -571,7 +580,7 @@ it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
             kind: decision ? 'decision' : 'summary',
             taskStartActivityId: task!.startActivityId,
           },
-          cause: { message: expect.stringContaining('8 轮') },
+          cause: { message: expect.stringContaining(truncated ? 'without recoverable record data' : '8 轮') },
         },
       ])
       expect(task!.endActivityId).toBeNull()
@@ -579,7 +588,9 @@ it.each(['empty summary', 'alternating truncation', 'empty decision'] as const)(
         kind: decision ? 'decision-task' : 'summary-task',
         taskStartActivityId: task!.startActivityId,
       })
-      expect(detail.calls).toHaveLength(8)
+      expect(detail.calls).toHaveLength(truncated ? 2 : 8)
+      if (truncated)
+        expect(detail.calls.map(call => call.validations[0]?.targets[0]?.status)).toEqual(['partial', 'rejected'])
       expect((await f.overview()).maintenance.mode).toBe('silenced')
       expect(Boolean((await f.blocks())[0]!.summary)).toBe(decision)
       const before = f.trace.length
@@ -700,7 +711,11 @@ it.each(['extra close', 'broken string'] as const)(
         requests.push(request)
         if (requests.length === 1) return modelText(reply)
         if (requests.length === 2)
-          return modelText(JSON.stringify({ records: [{ ...reduced, entries: [entries[0]] }] }))
+          return modelText(JSON.stringify({ records: [
+            { ...reduced, entries: [entries[0], { source: '1.2', text: 'Unrequested replacement' }] },
+            { kind: 'minimal', block: 1, text: 'Changed memory' },
+            { kind: 'rating', block: 1, retentionLevel: 4 },
+          ] }))
       })
       f.ctx.shutter.requestRollover(f.agent.session)
       await f.generate('check the recovered summary')
@@ -720,6 +735,8 @@ it.each(['extra close', 'broken string'] as const)(
       const expected = entries.map(entry => entry.text).join('\n\n')
       expect(detail.summaryResults[0]?.reduced).toBe(expected)
       expect(detail.summaryResults[0]?.audit[0].entries).toEqual(entries)
+      expect(detail.summaryResults[0]?.audit[1].text).toBe('Brief memory.')
+      expect(detail.summaryResults[0]?.audit[2].retentionLevel).toBe(0)
       expect((await f.blocks())[0]?.representation).toBe('reduced')
       const sent = f.adapter.requests.at(-1)!.messages.flatMap(message =>
         message.content.flatMap(part => part.type === 'text' ? [part.text] : [])).join('')
@@ -735,3 +752,58 @@ it.each(['extra close', 'broken string'] as const)(
     }
   },
 )
+
+it('asks only for minimal and rating across a batch and ignores a full reduced rewrite through reopen', async () => {
+  let f = await fixture()
+  const prompts: string[] = []
+  const records = [1, 2].map(block => ({
+    kind: 'reduced', block, entries: [{ source: block + '.1', text: 'First detail ' + block }],
+  }))
+  try {
+    await f.seed(2)
+    f.setHook(async (request, kind) => {
+      if (kind !== 'preparation') return
+      prompts.push(request.messages.at(-1)!.content.flatMap(p => p.type === 'text' ? [p.text] : []).join(''))
+      if (prompts.length === 1) return modelText(JSON.stringify({ records }))
+      if (prompts.length === 2)
+        return modelText(JSON.stringify({ records: records.map(record => ({
+          ...record, entries: [{ source: record.block + '.1', text: 'Wrong rewrite' }],
+        })) }))
+      return modelText(JSON.stringify({ records: [1, 2].flatMap(block => [
+        { kind: 'minimal', block, text: 'Memory ' + block },
+        { kind: 'rating', block, retentionLevel: 0 },
+      ]) }))
+    })
+    f.ctx.shutter.requestRollover(f.agent.session)
+    await f.generate('retain both blocks through repair')
+    await f.settleForeground(f.agent)
+    expect(prompts).toHaveLength(3)
+    expect(prompts[1]).toBe(prompts[2])
+    expect(prompts[1]).toContain('exactly 4 records')
+    expect(prompts[1]).toContain('Do not submit any reduced records')
+    expect(prompts[1]).not.toContain('Accepted blocks')
+    expect(prompts[1]!.match(/"kind":"\w+","block":\d+/g)).toEqual([
+      '"kind":"minimal","block":1', '"kind":"rating","block":1',
+      '"kind":"minimal","block":2', '"kind":"rating","block":2',
+    ])
+    const [task] = await f.summaries()
+    const ref = { kind: 'summary-task' as const, taskStartActivityId: task!.startActivityId }
+    const detail = await f.ctx.shutter.readCallDetails(f.agent.id, ref)
+    expect(detail.calls.map(c => c.validations[0]?.targets.map(t => t.status))).toEqual([
+      ['partial', 'partial'], ['rejected', 'rejected'], ['accepted', 'accepted'],
+    ])
+    expect(detail.summaryResults.map(v => v.reduced)).toEqual(['First detail 1', 'First detail 2'])
+    expect(detail.summaryResults.map(v => v.minimal)).toEqual(['Memory 1', 'Memory 2'])
+    const visible = JSON.stringify(f.adapter.requests.at(-1)!.messages)
+    expect(visible).toContain('First detail 1')
+    expect(visible).not.toContain('Wrong rewrite')
+    await f.dispose()
+    f = await fixture({ root: f.root, resume: true })
+    const cold = await f.ctx.shutter.readCallDetails(f.agent.id, ref)
+    expect(cold.summaryResults).toEqual(detail.summaryResults)
+    expect(cold.calls).toEqual(detail.calls)
+    expect(f.trace).toEqual([])
+  } finally {
+    await f.dispose()
+  }
+})

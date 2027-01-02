@@ -32,7 +32,7 @@ import {
   readSummaryPreparationTargets,
   readDecisionPreparationTargets,
 } from './maintenance-preparation.js'
-import { preparationPrompt } from './preparation-prompt.js'
+import { preparationPrompt, supplementPrompt } from './preparation-prompt.js'
 import type { PreparationPromptTarget } from './preparation-prompt.js'
 import { parsePreparationJson } from './preparation-json.js'
 import type { ValidatedPreparation } from './preparation-records.js'
@@ -105,47 +105,14 @@ function summaryProgress(previous: Recovered, current: Recovered): Set<number> {
   const changed = new Set<number>()
   for (const block of current) {
     const before = previous.find((item) => item.number === block.number)
-    const prior = before?.entries ?? []
     if (
-      (block.reduced && !before?.reduced) ||
-      (block.rating && !before?.rating) ||
-      (block.minimal && !before?.minimal) ||
-      block.entries.some(
-        (entry, index) =>
-          prior[index]?.source !== entry.source || prior[index]?.text !== entry.text,
-      )
+      block.entries.length > (before?.entries.length ?? 0) ||
+      (block.rating !== undefined && before?.rating === undefined) ||
+      (block.minimal !== undefined && before?.minimal === undefined)
     )
       changed.add(block.number)
   }
   return changed
-}
-
-/** Pure feedback uses only the surviving task-local records. No truncated response is replayed. */
-function summaryFeedback(
-  result: ReturnType<typeof diagnosePreparationBatch>,
-  accepted: ReadonlyMap<number, unknown>,
-  remaining: readonly PreparationPromptTarget[],
-  limited: boolean,
-): MaintenanceSendPart {
-  const issues = result.diagnostics.filter((issue) => issue.action === 'supplement')
-  const pending = remaining.map((target) => ({ id: target.number, hash: target.hash.slice(0, 8) }))
-  const retained = result.recovered
-    .filter((block) => !accepted.has(block.number))
-    .map((block) => ({
-      id: block.number,
-      entries: block.entries.map((entry) => entry.source),
-      reduced: block.reduced,
-      minimal: block.minimal,
-      rating: block.rating,
-    }))
-  return {
-    local:
-      `Preparation data could not be recovered: ${JSON.stringify(issues)}
-Accepted blocks: ${JSON.stringify([...accepted.keys()])}.
-Submit only remaining blocks: ${JSON.stringify(pending)}.
-Previously readable records are retained. Supply only missing or unreadable records; do not regenerate retained content or accepted blocks. Do not call tools.` +
-      (limited ? ' Retained by block: ' + JSON.stringify(retained) : ''),
-  }
 }
 
 /** Join exactly this Native operation's result and actual exit. Independent original causes
@@ -544,7 +511,6 @@ export class MaintenanceRunner implements ActualReferenceOwner {
     signal: AbortSignal,
   ): Promise<SummaryCompletion> {
     const accepted = new Map<number, { value: ValidatedPreparation; validation: ActivityId }>()
-    const records: unknown[] = []
     let previous: Recovered = []
     let input: MaintenanceSendInput = { ...call, baseCallStartActivityId: null, parts: root }
     for (let round = 1; ; round++) {
@@ -559,11 +525,11 @@ export class MaintenanceRunner implements ActualReferenceOwner {
         .join('')
       const parsed = parsePreparationJson(normal)
       const limited = decoded.streamOutcome.finish?.kind === 'max-tokens'
-      records.push(...parsed.records)
       const result = diagnosePreparationBatch(
-        records,
+        parsed.records,
         targets,
         [...accepted.values()].map((item) => item.value),
+        previous,
       )
       const completed = new Map(result.blocks.map((value) => [value.number, value]))
       const progress = summaryProgress(previous, result.recovered)
@@ -596,7 +562,6 @@ export class MaintenanceRunner implements ActualReferenceOwner {
       throwIfMaintenanceStopped(task.taskStartActivityId, signal)
       if (result.action === 'retry-batch') {
         accepted.clear()
-        records.length = 0
         previous = []
         input = this.restartSummaryInput(call, root, result)
         continue
@@ -605,7 +570,7 @@ export class MaintenanceRunner implements ActualReferenceOwner {
         accepted.set(value.number, { value, validation: validation.validationActivityId })
       const remaining = targets.filter((target) => !accepted.has(target.number))
       if (remaining.length === 0) return this.completeSummary(task, targets, accepted)
-      const feedback = summaryFeedback(result, accepted, remaining, limited)
+      const feedback = { local: supplementPrompt(result, limited) }
       if (limited) {
         if (progress.size === 0 && completed.size === 0)
           throw new MaintenanceTaskFailure(

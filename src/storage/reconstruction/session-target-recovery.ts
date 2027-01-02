@@ -330,7 +330,11 @@ class RecoveryFiles implements FileResource<RecoveredSessionTarget> {
       classifySessionFiles({ ...options, access: 'recover-in-place' }),
     )
     if (classification.kind !== 'target') {
-      if (classification.kind !== 'needs-recovery' && this.collectParent)
+      if (
+        classification.kind !== 'previous-schema' &&
+        classification.kind !== 'needs-recovery' &&
+        this.collectParent
+      )
         return this.initializeSubagent(this.collectParent)
       throw Object.assign(new Error('Recovery requires an already initialized Session target'), {
         code: SESSION_READ_NOT_INITIALIZED,

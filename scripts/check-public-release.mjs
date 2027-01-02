@@ -30,6 +30,7 @@ const files = new Set([
   'tests/fixtures/blake3-cases.json',
   'tests/fixtures/deepseek-meter-cases.json',
   'tests/fixtures/invalid-profile.patch.yml',
+  'tests/fixtures/previous-schema.json',
   'native/context-meter/Cargo.lock',
   'native/context-meter/data/LICENSE',
   'native/context-meter/data/README.md',

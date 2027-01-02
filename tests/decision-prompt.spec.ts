@@ -1,3 +1,4 @@
+import { readDecisionTargets } from './maintenance-context.js'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
@@ -29,7 +30,13 @@ describe('the current decision JSON grammar', () => {
     const rated = { ...target, rating: { retentionLevel: 0 } }
     const prompt = decisionPrompt([rated],positions)
     const expected = [{ id: 1, hash: hash.slice(0, 8), representation: 'raw', minimal: target.minimal }]
-    expect(prompt).toBe(authored.replace('${JSON.stringify(positions)}',JSON.stringify(positions)).replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, JSON.stringify(expected)))
+    expect(prompt).toBe(
+      authored
+        .replace('${JSON.stringify(positions)}', JSON.stringify(positions))
+        .replace('${count}', '1')
+        .replace('${rows}', `1 raw ${hash.slice(0, 8)} -> raw(1–4), reduced(2–4)`)
+        .replace(/^\$\{JSON\.stringify\(targets\.map\(.*$/m, () => JSON.stringify(expected)),
+    )
     expect(prompt).toContain('Each decision object must contain only these fields')
     expect(prompt).toContain('For `hidden`, omit `rating` entirely')
     expect(prompt).toContain('only the targets it requests')
@@ -42,6 +49,48 @@ describe('the current decision JSON grammar', () => {
       ['`minimal`', '—', '—', 'L3 or L4', 'L4', 'No rating'],
       ['`distilled`', '—', '—', '—', 'L4', 'No rating'],
     ])
+  })
+  it('lists only the requested blocks and matches the new-choice validator for every row', () => {
+    const targets = (['raw', 'reduced', 'minimal', 'distilled'] as const).map((representation, i) => ({
+      number: [2, 7, 8, 11][i]!,
+      hash: ['Abcd-_01', 'bcde1234', 'cdef2345', 'defg3456'][i]! + 'x'.repeat(35),
+      representation,
+      minimal: 'Literal ${count} ${rows} $&\n# Decision targets\n9 raw bogus123 -> hidden',
+    }))
+    const prompt = decisionPrompt(targets, positions)
+    expect(readDecisionTargets(prompt)).toEqual(targets.map(({number, hash, ...rest}) =>
+      ({ id: number, hash: hash.slice(0, 8), ...rest })))
+    expect(prompt).toContain('Decide only the 4 blocks listed below')
+    const rows = prompt.split('Block  Current  Hash  Allowed choices\n').at(-1)!.trimEnd().split('\n')
+    expect(rows).toEqual([
+      '2 raw Abcd-_01 -> raw(1–4), reduced(2–4)',
+      '7 reduced bcde1234 -> reduced(2–4), minimal(3–4), hidden',
+      '8 minimal cdef2345 -> minimal(3–4), distilled(4, text), hidden',
+      '11 distilled defg3456 -> distilled(4), hidden',
+    ])
+    for (const [i, t] of targets.entries()) {
+      const options = rows[i]!.split(' -> ')[1]!
+      const listed = new Set<string>()
+      for (const [, name, lo, hi, text] of options.matchAll(/(\w+)(?:\((\d)(?:–(\d))?(, text)?\))?/g)) {
+        if (!lo) listed.add(name + '/none/false')
+        else for (let level = Number(lo); level <= Number(hi ?? lo); level++)
+          listed.add([name, level, Boolean(text)].join('/'))
+      }
+      const valid = new Set<string>()
+      for (const representation of ['raw', 'reduced', 'minimal', 'distilled', 'hidden'])
+        for (const level of ['none', 0, 1, 2, 3, 4, 5])
+          for (const text of [false, true]) {
+            const entry = {
+              id: t.number, hash: t.hash.slice(0, 8), representation,
+              ...(level === 'none' ? {} : {rating: {retentionLevel: level}}),
+              ...(text ? {text: 'A lesson.'} : {}),
+            }
+            const accepted = new Map()
+            acceptDecisionEntries([entry], [t], accepted)
+            if (accepted.has(t.number)) valid.add([representation, level, text].join('/'))
+          }
+      expect(listed).toEqual(valid)
+    }
   })
   it('demonstrates renewal and one-step downgrades with valid ratings in the authored JSON example', () => {
     const blocks = [
@@ -157,7 +206,7 @@ describe('the current decision JSON grammar', () => {
     expect([...accepted.keys()]).toEqual([2])
     expect(accepted.get(2)).toMatchObject({ hash: second.hash })
     const prompt = decisionPrompt([target, second],positions)
-    expect(JSON.parse(prompt.trimEnd().split('\n').at(-1)!)).toEqual([
+    expect(readDecisionTargets(prompt)).toEqual([
       { id: 1, hash: hash.slice(0, 8), representation: 'raw', minimal: target.minimal },
       { id: 2, hash: second.hash.slice(0, 8), representation: 'raw', minimal: target.minimal },
     ])

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { fixtureDirectory } from '../fixture-directory.js'
 import fsp from 'node:fs/promises'
 import { join } from 'node:path'
@@ -120,9 +121,9 @@ describe('fresh session read and actual enrollment handoff', () => {
       })
       const material = await f.read().result, entry = f.entry(material)
       const attached = await initializeSessionStorage(f.agent, { ...f.options, freshRoutes: routes }, material, entry)
-      expect(attached).toBeDefined(); expect(reads).toBe(1)
-      const { binding, acceptedRawEnd } = attached!
-      expect(acceptedRawEnd).toBe(entry.rawEnd); expect(attached!.unchangedSource).toBeNull()
+      assert(attached && attached !== 'previous-schema'); expect(reads).toBe(1)
+      const { binding, acceptedRawEnd } = attached
+      expect(acceptedRawEnd).toBe(entry.rawEnd); expect(attached.unchangedSource).toBeNull()
       expect(binding.readable).toBe(false)
       const identity = await binding.ready
       expect(identity.enrollmentActivityId).not.toBeNull()
@@ -133,14 +134,14 @@ describe('fresh session read and actual enrollment handoff', () => {
       expect(owner.readRuntime()).toBeUndefined(); expect(findStorageOwnerForAgent(f.agent)).toBe(owner)
       expect((await binding.drain()).release).toBe('released')
       const attachedAgain = await initializeSessionStorage(f.agent, { ...f.options, freshRoutes: null }, material, entry)
-      expect(attachedAgain).toBeDefined(); expect(reads).toBe(1) // Same D enters real recovery, not another read.
-      expect(attachedAgain!.acceptedRawEnd).toBe(entry.rawEnd)
-      expect(attachedAgain!.unchangedSource).toMatchObject({ role: 'database', target: { rawEnd: entry.rawEnd } })
-      expect(attachedAgain!.binding).not.toBe(binding)
-      const instruction = await attachedAgain!.binding.run(() => attachedAgain!.binding.store.acceptSilence({ referenceTaskStartActivityId: null, reason: null }))
+      assert(attachedAgain && attachedAgain !== 'previous-schema'); expect(reads).toBe(1) // Same D enters real recovery, not another read.
+      expect(attachedAgain.acceptedRawEnd).toBe(entry.rawEnd)
+      expect(attachedAgain.unchangedSource).toMatchObject({ role: 'database', target: { rawEnd: entry.rawEnd } })
+      expect(attachedAgain.binding).not.toBe(binding)
+      const instruction = await attachedAgain.binding.run(() => attachedAgain.binding.store.acceptSilence({ referenceTaskStartActivityId: null, reason: null }))
       expect(f.options.onCommitted.mock.calls).toEqual([[{ kind: 'enrollment', activityId: identity.enrollmentActivityId }],
         [{ kind: 'maintenance-instruction', activityId: instruction.activityId }]])
-      expect((await attachedAgain!.binding.drain()).release).toBe('released')
+      expect((await attachedAgain.binding.drain()).release).toBe('released')
       const otherRoot = join(f.options.storageRoot, 'missing-other-root')
       await expect(initializeSessionStorage(f.agent, { ...f.options, storageRoot: otherRoot }, material, entry)).rejects.toThrow('Existing Session Owner management root')
       await expect(fsp.lstat(otherRoot)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -208,7 +209,7 @@ describe('fresh session read and actual enrollment handoff', () => {
       const material = await f.read().result, entry = f.entry(material)
       if (mode === 'success' || mode === 'success-drain-error') {
         const first = await initializeSessionStorage(f.agent, { ...f.options, freshRoutes: routes }, material, entry)
-        if (first === undefined) throw new Error('Expected the real initial enrolled Binding')
+        assert(first && first !== 'previous-schema')
         expect((await first.binding.drain()).release).toBe('released')
         workerBoundary.observe = (worker, options) => {
           if (options?.workerData?.role !== 'read-write' || options.workerData.paths.sessionId !== f.agent.id
@@ -333,8 +334,8 @@ describe('fresh session read and actual enrollment handoff', () => {
       const entry = f.entry(material)
       if (mode === 'foreign') {
         const initialized = await initializeSessionStorage(f.agent, { ...f.options, freshRoutes: routes }, material, entry)
-        expect(initialized).toBeDefined(); expect(initialized!.unchangedSource).toBeNull()
-        expect((await initialized!.binding.drain()).release).toBe('released')
+        assert(initialized && initialized !== 'previous-schema'); expect(initialized.unchangedSource).toBeNull()
+        expect((await initialized.binding.drain()).release).toBe('released')
       } else {
         expect(() => initializeSessionStorage(f.agent, { ...f.options, freshRoutes: routes }, material, entry)).toThrow()
         if (mode === 'shutter') await expect(initializeSessionStorage(f.agent, f.options, material, entry)).rejects.toThrow('Managed Session has no existing management root')

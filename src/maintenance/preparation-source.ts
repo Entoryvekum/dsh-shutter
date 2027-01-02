@@ -1,5 +1,7 @@
 import type { Message, RequestMessage } from '@deepseek-ai/dsh-llm'
 import { readBlockTag } from '../source/block-tag.js'
+import { isRecord } from '../validation.js'
+import { scanIssue, strictValue } from './maintenance-json.js'
 
 import type { SourceWindow } from '../measurement/context-meter.js'
 
@@ -11,8 +13,62 @@ export interface PreparationSource {
   readonly excerpts?: readonly string[]
   readonly continuation?: boolean
   readonly before_excerpt?: string
+  readonly argument?: string
   readonly arguments_excerpt?: string
   readonly original_content?: string
+}
+
+/** Only build transient locators. A failed historical call can contain malformed
+ * arguments. Without an unambiguous object, keep its literal call as one unit. */
+async function argumentGroups(raw: string, windows: ReadWindows) {
+  const values = strictValue(raw)
+  const names = new Set<string>()
+  const groups: { name: string; parts: SourceWindow[] }[] = []
+  if (!isRecord(values) || scanIssue(raw, names)) return groups
+  for (const name of names) {
+    const value = values[name]
+    if (typeof value !== 'string' || !value.trim()) continue
+    if (!name.isWellFormed() || !value.isWellFormed()) return []
+    const parts = (await windows(value, true)).filter((part) => part.text.trim())
+    if (parts.length > 1) groups.push({ name, parts })
+  }
+  return groups
+}
+
+/** A call has one header, even when several parameters split. Only the first
+ * unit owns the preceding locator. Numbering belongs to the enclosing block. */
+async function indexCall(
+  tool: string,
+  raw: string,
+  before: string,
+  windows: ReadWindows,
+  add: (unit: Omit<PreparationSource, 'source'>) => void,
+) {
+  const before_excerpt = (await windows(before, false))[0]!.excerpts.at(-1)!
+  const groups = await argumentGroups(raw, windows)
+  if (!groups.length) {
+    add({
+      kind: 'tool_call',
+      tool,
+      before_excerpt,
+      arguments_excerpt: (await windows(raw, false))[0]!.excerpts[0]!,
+    })
+    return
+  }
+  let first = true
+  for (const { name, parts } of groups) {
+    for (const [i, part] of parts.entries()) {
+      add({
+        kind: 'tool_call',
+        tool,
+        ...(first ? { before_excerpt } : {}),
+        argument: name,
+        continuation: i > 0,
+        excerpts: part.excerpts,
+      })
+      first = false
+    }
+  }
 }
 
 /** Populate only this invocation's existing tool indices from the prior original source.
@@ -96,12 +152,7 @@ export async function readPreparationSources(
       } else if (part.type === 'tool-call') {
         if (calls.has(part.id)) throw new Error('Preparation source repeats a tool call identity')
         calls.set(part.id, part.name)
-        add({
-          kind: 'tool_call',
-          tool: part.name,
-          before_excerpt: (await windows(beforeCall, false))[0]!.excerpts.at(-1)!,
-          arguments_excerpt: (await windows(part.arguments, false))[0]!.excerpts[0]!,
-        })
+        await indexCall(part.name, part.arguments, beforeCall, windows, add)
         beforeCall = ''
       } else {
         if (!['file', 'image', 'tool-addition', 'tool-removal'].includes(part.type))

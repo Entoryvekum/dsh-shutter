@@ -39,6 +39,7 @@ import {
 import {
   openSessionInitializationRead,
   initializeSessionStorage,
+  type InitializedStorage,
 } from '../storage/reconstruction/session-initialization.js'
 import type { Binding, OwnerCoordinator, SessionRuntimeReaders } from '../storage/core/owner.js'
 import { findStorageOwnerForAgent } from '../storage/core/owner.js'
@@ -134,8 +135,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-type InitializedStorage = NonNullable<Awaited<ReturnType<typeof initializeSessionStorage>>>
-
 interface SessionOccurrence {
   readonly registrationRawEnd: RawCut
   /** Only notifications not yet transferred to the actual SSI; released after its handoff. */
@@ -150,6 +149,7 @@ interface SessionOccurrence {
   /** Exact declaration only while DSH is announcing this newly created Agent. */
   creationWindow?: { provider: string; model: string; rejection: string | undefined }
   qualification?: Promise<void>
+  previousSchema?: true
   admissionRejection?: string
   /** Only this plugin's actual idle claim; never inferred from the public idle status. */
   initializationOwnsIdle?: true
@@ -388,6 +388,7 @@ export class ShutterStartup implements ShutterService {
   readExecutionStatus(session: Session):
     | {
         readonly failure: { readonly cause: unknown } | null
+        readonly previousSchema?: true
         readonly retryActive: boolean
         readonly retryWaitingForRequest: boolean
         readonly retryFailure: string | null
@@ -398,6 +399,7 @@ export class ShutterStartup implements ShutterService {
       ? undefined
       : {
           failure: record.failure ?? null,
+          ...(record.previousSchema && { previousSchema: true as const }),
           retryActive: record.runtime === undefined ? false : record.runtime.retryActive,
           retryWaitingForRequest:
             record.runtime === undefined ? false : record.runtime.retryWaitingForRequest,
@@ -1171,7 +1173,11 @@ export class ShutterStartup implements ShutterService {
             cancellation,
             record.seed,
           )
-          if (admitted === undefined) {
+          if (admitted === 'previous-schema' || admitted === undefined) {
+            if (admitted === 'previous-schema') {
+              record.previousSchema = true
+              delete record.seed
+            }
             this.updateUnmanagedAdmission(agent, record, prefix, freshRoutes)
             if (record.admission === 'ordinary') {
               await record.management?.()
@@ -1255,11 +1261,13 @@ export class ShutterStartup implements ShutterService {
     freshRoutes: readonly InitialRoute[] | null,
   ): void {
     const awaitingFirstInput =
+      !record.previousSchema &&
       canAwaitFirstInput(
         prefix,
         record.registrationRawEnd,
         record.seed?.kind === 'fresh' ? record.seed.inherited : 0,
-      ) && canAwaitFirstInput(record.tail, record.registrationRawEnd)
+      ) &&
+      canAwaitFirstInput(record.tail, record.registrationRawEnd)
     // A successful old empty probe proves eligibility, not permission to overwrite the
     // newer first-input intent. That intent already owns its serialized enrollment.
     // Source validation above and the ordinary bypass below keep their original paths.

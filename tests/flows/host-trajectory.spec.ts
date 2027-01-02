@@ -14,7 +14,7 @@ import {
 import { fixtureDirectory } from '../fixture-directory.js'
 import { lifecyclePrefix } from '../lifecycle-fixture.js'
 import { defineContentToolFixture } from '../tool-fixture.js'
-import { maintenanceTask } from '../maintenance-context.js'
+import { maintenanceTask, readDecisionTargets } from '../maintenance-context.js'
 import { modelText } from '../maintenance-adversary.js'
 import { decisionJsonChunks } from '../decision-json-fixture.js'
 import { readShutterReplacement } from '../../src/source/replacement-carrier.js'
@@ -87,9 +87,7 @@ async function* foreground(
 
 async function* reduceBlocks(request: GenerateOptions) {
   const text = maintenanceTask(request)!.instruction
-  const targets: { id: number; hash: string }[] = JSON.parse(
-    text.split('Targets (locate each block by its number and hash):\n')[1]!,
-  )
+  const targets = readDecisionTargets(text)
   yield* decisionJsonChunks(
     targets.map(({ id, hash }) => ({
       id,

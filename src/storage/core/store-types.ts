@@ -47,11 +47,12 @@ export interface SessionFileInspectionOptions {
   readonly access: SessionFileAccess
 }
 
-/** A current-format category and necessary current-source proof, not DSH alignment or
+/** A file category and, for a current target, necessary current-source proof, not DSH alignment or
  * complete historical/fork validation, and never a permission to publish a Binding. */
 export type SessionFileContents =
   | { readonly kind: 'empty-sqlite' }
   | { readonly kind: 'current-empty' }
+  | { readonly kind: 'previous-schema' }
   | {
       readonly kind: 'target'
       readonly identity: SessionIdentity & { readonly enrollmentActivityId: ActivityId }

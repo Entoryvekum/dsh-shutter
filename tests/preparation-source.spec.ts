@@ -10,6 +10,7 @@ import { defaultArtifactPaths } from '../src/artifacts.js'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createBlockStart, createBlockEnd, readBlockTag } from '../src/source/block-tag.js'
 import { readPreparationSources as indexSources } from '../src/maintenance/preparation-source.js'
+import { preparationPrompt } from '../src/maintenance/preparation-prompt.js'
 
 const user = (text: string) =>
   createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
@@ -87,7 +88,7 @@ describe('source units from immutable DSH history', () => {
     expect(units[0]!.arguments_excerpt).toBe('{broken')
     expect(JSON.parse(units[1]!.original_content!)).toMatchObject({ isError: true, content: [] })
   })
-  it('indexes deeply nested tool arguments without parsing or injecting argument contents', async () => {
+  it('indexes deeply nested tool arguments without recursing into or injecting their contents', async () => {
     const argumentsText =
       '{"first":"before","nested":' +
       '['.repeat(10000) +
@@ -101,6 +102,89 @@ describe('source units from immutable DSH history', () => {
     ])
     expect(argumentsText.startsWith(units[0]!.arguments_excerpt!)).toBe(true)
     expect(await meter.countOutput(units[0]!.arguments_excerpt!)).toBe(8)
+  })
+  it('groups decoded long strings in written order and keeps consecutive calls distinct', async () => {
+    const first = ' token'.repeat(513)
+    const second = '中文🙂、\n'.repeat(200)
+    const raw =
+      '{"body":' +
+      JSON.stringify(first) +
+      ',"path":"out","1":' +
+      JSON.stringify(second) +
+      ',"flag":true}'
+    const messages = [
+      assistant([
+        { type: 'text', text: 'Write.' },
+        { type: 'tool-call', id: ToolCallId('a'), name: 'write', arguments: raw },
+        {
+          type: 'tool-call',
+          id: ToolCallId('b'),
+          name: 'write',
+          arguments: JSON.stringify({ body: first }),
+        },
+        { type: 'text', text: 'Next.' },
+      ]),
+    ]
+    const before = JSON.stringify(messages)
+    const sources = await readPreparationSources(messages)
+    const prompt = preparationPrompt([
+      { number: 7, hash, startExcerpt: 'start', endExcerpt: 'end', sources },
+    ])
+    const index = JSON.parse(
+      prompt
+        .split('\n')
+        .find((line) => line.startsWith('`[{"id":'))!
+        .slice(1, -1),
+    )
+    const rows = (await meter.sourceWindows(second, true)).map((p, i) => [
+      '7.' + (i + 4),
+      ...p.excerpts,
+    ])
+    expect(rows.length).toBeGreaterThan(1)
+    const edge = 'token' + ' token'.repeat(7)
+    const body = (i: number) => [
+      'body',
+      ['7.' + i, edge, ' ' + edge],
+      ['7.' + (i + 1), edge, ' ' + edge],
+    ]
+    const next = 4 + rows.length
+    expect(index[0].source_units).toEqual([
+      ['assistant_text', ['7.1', 'Write.']],
+      {
+        kind: 'tool_call',
+        tool: 'write',
+        before_excerpt: 'Write.',
+        arguments: [body(2), ['1', ...rows]],
+      },
+      { kind: 'tool_call', tool: 'write', before_excerpt: '', arguments: [body(next)] },
+      ['assistant_text', ['7.' + (next + 2), 'Next.']],
+    ])
+    expect(sources.map((s) => s.source)).toEqual(Array.from({ length: next + 2 }, (_, i) => i + 1))
+    expect(JSON.stringify(messages)).toBe(before)
+  })
+  it('retains one literal locator for unsplit or ambiguous arguments', async () => {
+    const long = ' token'.repeat(513)
+    const cases = [
+      JSON.stringify({ text: ' token'.repeat(512), other: '  ', nested: [long] }),
+      JSON.stringify([long]),
+      '{"x":"short","\\u0078":"' + long + '"}',
+      JSON.stringify({ a: long, b: '\ud800' }),
+      '{"a":"' + long + '"',
+    ]
+    for (const raw of cases) {
+      const units = await readPreparationSources([
+        assistant([{ type: 'tool-call', id: ToolCallId('one'), name: 'write', arguments: raw }]),
+      ])
+      expect(units).toEqual([
+        {
+          source: 1,
+          kind: 'tool_call',
+          tool: 'write',
+          before_excerpt: '',
+          arguments_excerpt: (await meter.sourceWindows(raw, false))[0]!.excerpts[0],
+        },
+      ])
+    }
   })
   it('keeps nontext attachment references explicit without opening or inventing their contents', async () => {
     const file: FileBlock = {

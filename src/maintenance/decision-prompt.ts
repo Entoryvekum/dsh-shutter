@@ -1,4 +1,10 @@
-import { decisionPrefix, decisionMiddle, decisionSuffix } from '../authored-prompts.js'
+import {
+  decisionPrefix,
+  decisionMiddle,
+  decisionBeforeCount,
+  decisionBeforeRows,
+  decisionSuffix,
+} from '../authored-prompts.js'
 import { z } from 'zod'
 import {
   BlockRatingSchema,
@@ -32,7 +38,7 @@ export function readDecisionRepresentation(
 ): RepresentationChoice {
   const issue = decisionTransitionError(current, value.representation)
   if (issue) throw new InvalidDecisionChoice(issue)
-  const entering = current === 'minimal' && value.representation === 'distilled'
+  const entering = requiresText(current, value.representation)
   if (entering && (!value.text?.trim() || !value.text.isWellFormed()))
     throw new InvalidDecisionChoice(
       'For minimal to distilled, supply nonempty Unicode text and L4.',
@@ -55,6 +61,24 @@ export function readDecisionRepresentation(
   return choice.data
 }
 
+function requiresText(current: BlockRepresentation, selected: BlockRepresentation) {
+  return current === 'minimal' && selected === 'distilled'
+}
+
+/** Pure guidance derived from the same rules that validate a new proposal. */
+function allowedChoices(current: DecisionPromptTarget['representation']) {
+  return DecisionSubmissionSchema.shape.representation.options
+    .filter((selected) => decisionTransitionError(current, selected) === undefined)
+    .map((selected) => {
+      if (selected === 'hidden') return selected
+      const minimum = minimumDecisionLevel[selected]
+      const levels = minimum === 4 ? '4' : minimum + '–4'
+      const text = requiresText(current, selected) ? ', text' : ''
+      return selected + '(' + levels + text + ')'
+    })
+    .join(', ')
+}
+
 type IndexedTarget = DecisionPromptTarget & { readonly minimal: string }
 
 function decisionTargetIndex(targets: readonly IndexedTarget[]) {
@@ -75,11 +99,20 @@ export function decisionPrompt(
   }: { readonly openBlock: number | null; readonly latestUserBlock: number | null },
 ): string {
   const positions = { openBlock, latestUserBlock }
+  const index = decisionTargetIndex(targets)
+  const rows = index.map(
+    ({ id, representation, hash }) =>
+      `${id} ${representation} ${hash} -> ${allowedChoices(representation)}`,
+  )
   return (
     decisionPrefix +
     JSON.stringify(positions) +
     decisionMiddle +
-    JSON.stringify(decisionTargetIndex(targets)) +
+    JSON.stringify(index) +
+    decisionBeforeCount +
+    index.length +
+    decisionBeforeRows +
+    rows.join('\n') +
     decisionSuffix
   )
 }

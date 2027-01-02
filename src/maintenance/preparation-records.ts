@@ -49,10 +49,11 @@ export interface PreparationContent {
   readonly number: number
   readonly entries: readonly z.infer<typeof entry>[]
 }
+type Item = { source: string; text: string | undefined }
 interface RecoveredContent extends PreparationContent {
-  readonly reduced: boolean
-  readonly minimal: boolean
-  readonly rating: boolean
+  readonly slots: readonly Item[]
+  readonly minimal: string | undefined
+  readonly rating: number | undefined
 }
 
 /** Pure replay of the canonical, source-ordered record. Empty entries contribute no separator. */
@@ -76,12 +77,11 @@ function body(value: unknown) {
 }
 
 type RecordRow = Record<string, unknown>
-/** Merge only task-local responses. Keep all entries from a single emission, even
- * when the model repeats an ID. Later submissions replace the same ID in place.
+/** Parse one reply. Within that reply keep duplicates in a single emission,
+ * resolving a later reduced record by occurrence of the same ID.
  * A truncated entry with neither ID nor text cannot be addressed. Keep it pending
  * until the next readable submission, without inventing a source for it. */
 function readEntries(rows: RecordRow[]) {
-  type Item = { source: string; text: string | undefined }
   let values: Item[] = []
   for (const row of rows) {
     if (row.kind !== 'reduced' || !Array.isArray(row.entries)) continue
@@ -114,11 +114,42 @@ function readEntries(rows: RecordRow[]) {
   return values
 }
 
+/** Pure merge across replies. Only unreadable slots can be filled, once per
+ * occurrence. An entry truncated before its ID needs a fresh source from
+ * the model. A replay of an already readable source cannot fill that hole. */
+function fillEntries(prior: readonly Item[], incoming: Item[], monitor: (message: string) => void) {
+  if (!prior.length) return incoming
+  const slots = [...prior]
+  const holes = new Map<string, number[]>()
+  const known = new Set(prior.map((item) => item.source))
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const item = prior[i]!
+    if (item.text !== undefined) continue
+    const indices = holes.get(item.source) ?? []
+    indices.push(i)
+    holes.set(item.source, indices)
+  }
+  let ignored = false
+  for (const item of incoming) {
+    if (item.text === undefined) continue
+    const key = known.has(item.source) ? item.source : ''
+    const index = item.source ? holes.get(key)?.pop() : undefined
+    if (index === undefined) ignored = true
+    else {
+      slots[index] = item
+      known.add(item.source)
+    }
+  }
+  if (ignored) monitor('Ignored entries outside the requested repair')
+  return slots
+}
+
 function recover(
   target: PreparationRecordTarget,
   rows: RecordRow[],
   issues: PreparationIssue[],
   diagnostics: PreparationIssue[],
+  prior: RecoveredContent | undefined,
 ) {
   const number = target.number
   const order = new Map(target.sources.map((unit) => [number + '.' + unit.source, unit.source]))
@@ -126,11 +157,16 @@ function recover(
   let rating: number | undefined
   const monitor = (message: string) =>
     diagnostics.push({ block: number, path: ['records'], message })
+  const expected = []
+  if (!prior?.slots.length || prior.slots.some((item) => item.text === undefined))
+    expected.push('reduced')
+  if (prior?.minimal === undefined) expected.push('minimal')
+  if (prior?.rating === undefined) expected.push('rating')
   if (
     rows
       .map((row) => row.kind)
       .filter((value) => typeof value === 'string')
-      .join(',') !== 'reduced,minimal,rating'
+      .join(',') !== expected.join(',')
   )
     monitor('Unexpected record order or count')
   for (const row of rows) {
@@ -138,7 +174,9 @@ function recover(
     if (row.kind === 'rating' && Object.hasOwn(row, 'retentionLevel'))
       rating = level.safeParse(row.retentionLevel).data
   }
-  const values = readEntries(rows)
+  if (prior?.minimal !== undefined) minimal = prior.minimal
+  if (prior?.rating !== undefined) rating = prior.rating
+  const values = fillEntries(prior?.slots ?? [], readEntries(rows), monitor)
   if (
     values.length !== order.size ||
     values.some((item, index) => order.get(item.source) !== index + 1)
@@ -171,9 +209,9 @@ function recover(
   const content = {
     number,
     entries,
-    reduced: entries.length > 0,
-    minimal: minimal !== undefined,
-    rating: rating !== undefined,
+    slots: values,
+    minimal,
+    rating,
   }
   if (
     !entries.length ||
@@ -195,7 +233,9 @@ export function validatePreparationRecords(
   records: readonly unknown[],
   targets: readonly PreparationRecordTarget[],
   accepted: ReadonlySet<number>,
+  previous: readonly RecoveredContent[] = [],
 ) {
+  const prior = new Map(previous.map((block) => [block.number, block]))
   const issues: PreparationIssue[] = []
   const diagnostics: PreparationIssue[] = []
   const blocks: ValidatedPreparation[] = []
@@ -203,23 +243,29 @@ export function validatePreparationRecords(
   const groups = new Map<number, RecordRow[]>(targets.map((target) => [target.number, []]))
   if (!targets.length || groups.size !== targets.length)
     throw new Error('Preparation requires distinct nonempty targets')
-  let previous = 0
+  let previousBlock = 0
   for (const [index, row] of records.entries()) {
     const id = isRecord(row) ? row.block : undefined
     if (!isRecord(row) || typeof id !== 'number' || !groups.has(id) || accepted.has(id)) {
       diagnostics.push({ path: ['records', index], message: 'Record outside pending targets' })
       continue
     }
-    if (id < previous)
+    if (id < previousBlock)
       diagnostics.push({ block: id, path: ['records', index], message: 'Unexpected block order' })
-    previous = id
+    previousBlock = id
     groups.get(id)!.push(row)
   }
   for (const target of targets) {
     if (!target.sources.length || target.sources.some((unit, i) => unit.source !== i + 1))
       throw new Error('Preparation source index is incomplete or unordered')
     if (accepted.has(target.number)) continue
-    const { content, value } = recover(target, groups.get(target.number)!, issues, diagnostics)
+    const { content, value } = recover(
+      target,
+      groups.get(target.number)!,
+      issues,
+      diagnostics,
+      prior.get(target.number),
+    )
     contents.push(content)
     if (value) blocks.push(value)
   }

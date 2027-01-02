@@ -78,7 +78,7 @@ try {
       meterSignature: input.meterSignature,
     })
     if (
-      value.kind === 'target' &&
+      (value.kind === 'target' || value.kind === 'previous-schema') &&
       database.prepare('PRAGMA journal_mode').get()!.journal_mode !== 'delete'
     )
       throw new Error('Nonempty session targets require DELETE journaling')

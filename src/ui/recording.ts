@@ -267,8 +267,12 @@ export class MaintenanceUI extends TypertRemoteService {
       const pending = [...this.errors.values()].find((value) => value.session === session)
       if (admission?.kind === 'pending')
         admissions.push({ owner: session.id, enabled: admission.enabled })
-      if (execution?.failure !== null && execution?.failure !== undefined) {
-        const detail = message(execution.failure.cause)
+      const disabled = execution?.failure
+        ? message(execution.failure.cause)
+        : execution?.previousSchema
+          ? '数据库版本不匹配，Shutter已禁用'
+          : undefined
+      if (disabled !== undefined) {
         footers.push({
           owner: session.id,
           statistics: null,
@@ -276,7 +280,7 @@ export class MaintenanceUI extends TypertRemoteService {
           state: 'disabled',
           retryActive: false,
           retryable: false,
-          message: detail,
+          message: disabled,
         })
       } else if (admission !== undefined && admission.kind !== 'managed') {
         footers.push({

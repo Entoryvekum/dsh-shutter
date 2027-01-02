@@ -591,6 +591,7 @@ export class ForkTargetExecution {
         )
       if (stored === undefined) seed = await this.seedOfExisting(target)
     } else {
+      if (files.kind === 'previous-schema') throw new Error('Incompatible Shutter fork target')
       if (files.kind === 'needs-recovery')
         throw new Error('Controlled fork target requires authoritative recovery')
       if (stored !== undefined)

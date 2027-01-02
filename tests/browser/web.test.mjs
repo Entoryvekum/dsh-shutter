@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { previousSchema } from '../fixtures/previous-schema.ts'
 import {
   button,
   fixture,
@@ -43,6 +46,57 @@ async function assertStats(page, expected) {
   }
 }
 const modal = (page) => page.locator('.shutter-status-modal-content')
+
+test('Previous schema keeps the sidebar row and continues through DSH without Shutter', async (t) => {
+  const f = await fixture(t)
+  await f.configure({ title: { text: 'Previous version' }, foreground: archive })
+  await send(f.page, 'Managed before upgrade')
+  await visible(button(f.page, fork))
+  await force(f.page)
+  await f.configure({ foreground: { text: 'Prepared.' } })
+  await send(f.page, 'Prepare memory')
+  await visible(text(f.page, 'Prepared.'))
+  await visible(activity(f.page, 'summary').getByText('异步摘要已完成'))
+  await force(f.page)
+  await f.configure({ foreground: { text: 'Compressed.' } })
+  await send(f.page, 'Compress memory')
+  await visible(text(f.page, 'Compressed.'))
+  await visible(activity(f.page, 'compression').getByText('上下文已压缩'))
+  const [initial] = await f.requests()
+  const id = initial.sessionId
+  await settledTurns(f, id, 3)
+  assert.equal(f.rows(id, 'SELECT * FROM replacement_receipts').length, 1)
+  assert.match(JSON.stringify(initial.request.tools), /fetch_block/)
+  let file, before
+  const page = await f.restart(async database => {
+    file = database(id)
+    const db = new DatabaseSync(file)
+    try { previousSchema(db, '0.1.1') } finally { db.close() }
+    before = await readFile(file)
+  })
+  const row = page.getByRole('treeitem', { name: /Previous version/ })
+  await row.click()
+  await visible(text(page, 'Compressed.'))
+  await statistics(page, '数据库版本不匹配，Shutter已禁用')
+  await visible(row)
+  for (const name of [fork, '手动压缩', '详细状态']) assert.equal(await button(page, name).count(), 0)
+  await page.keyboard.press('Escape')
+  await f.configure({ foreground: { text: 'Ordinary reply.' } })
+  await send(page, 'Continue after upgrade')
+  await visible(text(page, 'Ordinary reply.'))
+  const continued = (await f.requests()).at(-1)
+  assert.equal(continued.sessionId, id)
+  assert.match(messages(continued), /Prepared browser summary/)
+  assert.doesNotMatch(messages(continued), /Browser archive words/)
+  assert.match(messages(continued), /shutter_block_start:/)
+  assert.doesNotMatch(JSON.stringify(continued.request.tools ?? []), /fetch_block|search_block/)
+  await visible(row)
+  await checkNeighbor({ ...f, page }, id)
+  await row.click()
+  await visible(text(page, 'Ordinary reply.'))
+  await statistics(page, '数据库版本不匹配，Shutter已禁用')
+  assert.deepEqual(await readFile(file), before)
+})
 
 test('First-input choice survives switching and reopening managed and ordinary histories', async (t) => {
   const f = await fixture(t)

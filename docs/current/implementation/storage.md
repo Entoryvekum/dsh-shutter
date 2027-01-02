@@ -39,6 +39,10 @@ activities.kind 是封闭枚举。真实调用/任务 end 的 resultOf 指其真
 
 SQLite在worker中运行，foreign_keys=ON、journal_mode=DELETE、synchronous=FULL。守卫先于目标SQL；域命令使用短事务。身份错误、部分损坏、矛盾父引用不能解释成“空目标”；合法空壳也需明确创建/首次纳管授权才能非破坏性初始化。
 
+仅在文件检查中识别已知旧格式。排除 SQLite 内部对象后，按名称排列全部对象的类型、名称和建库 SQL，核对完整结构指纹。已知范围为 0.1.0、0.1.1 和引入 distilled 前的上一种开发格式。还须核对会话身份、计量签名、纳管事实及统计和体量单行，检查 SQLite 完整性与外键。检查范围不包括重演旧版业务规则。
+
+只有重开带 Shutter 来源的会话且权威文件为正式库时，才可在检查和锁释放成功后按普通会话继续。旧库不能充当空库、恢复或分支构造目标，也不向读写服务发布。未知结构、缺失资料、身份错配、文件损坏和释放失败仍按故障处理。现行库继续走原有检查，不增加全库扫描。
+
 ## 4. 命令、顺序和发布
 
 `src/storage/session-store.ts` 是写门面；`session-product-reader.ts` 是产品只读面；`core/command-protocol.ts`、`command-handlers.ts` 统一命令类型、角色和派发。worker负责数据库和响应，不自主调度业务。入口纯prepare在首await前校验、脱离输入；领域函数持唯一短事务。

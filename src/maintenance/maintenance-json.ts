@@ -27,8 +27,9 @@ export function strictValue(text: string): unknown {
   }
 }
 
-/** Library tokens supply lexical boundaries; sets/cursors are disposable diagnostics. */
-export function scanIssue(text: string): JsonIssue | undefined {
+/** Library tokens supply lexical boundaries. A caller's fresh root set also records
+ * property order before JS enumeration can reorder integer names. All state is per scan. */
+export function scanIssue(text: string, rootKeys?: Set<string>): JsonIssue | undefined {
   const scanner = createScanner(text, true)
   const frames: (Set<string> | undefined)[] = []
   let key: { name: string; offset: number } | undefined
@@ -59,8 +60,9 @@ export function scanIssue(text: string): JsonIssue | undefined {
         }
       keys?.add(key.name)
     }
-    if (token === SyntaxKind.OpenBraceToken || token === SyntaxKind.OpenBracketToken)
-      frames.push(token === SyntaxKind.OpenBraceToken ? new Set() : undefined)
+    if (token === SyntaxKind.OpenBraceToken)
+      frames.push(frames.length === 0 && rootKeys ? rootKeys : new Set())
+    else if (token === SyntaxKind.OpenBracketToken) frames.push(undefined)
     else if (token === SyntaxKind.CloseBraceToken || token === SyntaxKind.CloseBracketToken)
       frames.pop()
     key = token === SyntaxKind.StringLiteral ? { name: scanner.getTokenValue(), offset } : undefined
